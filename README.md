@@ -44,10 +44,10 @@ Create a `.env` file in the project root and add the following variables.
 PORT=3000
 
 # Public URL of the deployed application
-APP_URL=https://projects-flow.vercel.app
+APP_URL=https://project-flow-alpha.vercel.app
 
 # Allowed CORS origins
-ALLOWED_ORIGINS=https://projects-flow.vercel.app,http://localhost:3000
+ALLOWED_ORIGINS=https://project-flow-alpha.vercel.app,http://localhost:3000
 
 # One-time setup token
 SETUP_TOKEN=REMOVED
