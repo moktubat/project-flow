@@ -151,6 +151,8 @@ const UserSchema = new mongoose.Schema({
   teamId: { type: String },
   passwordHash: { type: String, required: true },
   createdAt: { type: String, required: true },
+  resetToken: { type: String },
+  resetTokenExpiry: { type: String },
 }, { versionKey: false, _id: false });
 
 const TeamSchema = new mongoose.Schema({
@@ -188,6 +190,7 @@ const TaskSchema = new mongoose.Schema({
   projectId: { type: String, required: true },
   title: { type: String, required: true },
   richTextDesc: { type: String, default: "" },
+  images: { type: [String], default: [] },
   status: { type: String, required: true },
   priority: { type: String, required: true },
   category: { type: String, required: true },
@@ -203,6 +206,7 @@ const TaskSchema = new mongoose.Schema({
     title: String,
     completed: { type: Boolean, default: false },
     createdAt: String,
+    images: { type: [String], default: [] },
   }],
   dependencies: [{
     id: String,
@@ -462,6 +466,44 @@ export const dbStore = {
       const db = readDb();
       db.sessions = db.sessions.filter(s => s.userId !== userId);
       writeDb(db);
+    }
+  },
+
+  updateUserResetToken: async (id: string, token: string | null, expiry: string | null): Promise<void> => {
+    if (isMongoConnected) {
+      await MongoUser.updateOne({ _id: id } as any, { resetToken: token, resetTokenExpiry: expiry } as any);
+    } else {
+      const db = readDb();
+      const user = db.users.find(u => u.id === id);
+      if (user) {
+        (user as any).resetToken = token;
+        (user as any).resetTokenExpiry = expiry;
+        writeDb(db);
+      }
+    }
+  },
+  getUserByResetToken: async (token: string): Promise<User | null> => {
+    if (isMongoConnected) {
+      const doc = await MongoUser.findOne({ resetToken: token } as any);
+      return mapMongoDoc<User>(doc);
+    }
+    return readDb().users.find((u: any) => u.resetToken === token) || null;
+  },
+  deleteUser: async (id: string): Promise<boolean> => {
+    if (isMongoConnected) {
+      const res = await MongoUser.deleteOne({ _id: id } as any);
+      await MongoSession.deleteMany({ userId: id } as any);
+      return res.deletedCount > 0;
+    } else {
+      const db = readDb();
+      const initialLength = db.users.length;
+      db.users = db.users.filter(u => u.id !== id);
+      db.sessions = db.sessions.filter(s => s.userId !== id);
+      if (db.users.length !== initialLength) {
+        writeDb(db);
+        return true;
+      }
+      return false;
     }
   },
 

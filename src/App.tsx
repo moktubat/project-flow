@@ -16,6 +16,7 @@ import { UsersApprovalView } from "./components/views/UsersApprovalView.js";
 import { NotificationsView } from "./components/views/NotificationsView.js";
 import TrashBinView from "./components/views/TrashBinView.js";
 import { ToastNotificationManager } from "./components/layout/ToastNotificationManager.js";
+import { ForgotPasswordView } from "./components/views/ForgotPasswordView.js";
 
 installFetchInterceptor();
 
@@ -52,6 +53,7 @@ export default function App() {
   }, []);
 
   if (!user) {
+    if (currentPath === "forgot-password" || currentPath === "reset-password") return <ForgotPasswordView />;
     return currentPath === "register" ? <RegisterView /> : <LoginView />;
   }
 

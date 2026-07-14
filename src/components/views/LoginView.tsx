@@ -90,6 +90,16 @@ export function LoginView() {
               required
             />
 
+            <div className="mt-3 text-right">
+              <button
+                type="button"
+                onClick={() => navigate("forgot-password")}
+                className="text-sm text-[#0038BC] font-medium hover:underline"
+              >
+                Forgot password?
+              </button>
+            </div>
+            
             <Button
               type="submit"
               variant="primary"

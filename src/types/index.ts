@@ -31,6 +31,8 @@ export interface User {
   status: UserStatus;
   teamId?: string;
   createdAt: string;
+  resetToken?: string;
+  resetTokenExpiry?: string;
 }
 
 export interface Team {
@@ -89,6 +91,7 @@ export interface SubTask {
   title: string;
   completed: boolean;
   createdAt: string;
+  images?: string[];
 }
 
 export interface TaskDependency {
@@ -105,6 +108,7 @@ export interface Task {
   projectName?: string;
   title: string;
   richTextDesc?: string;
+  images?: string[];
   status: "To Do" | "In Progress" | "Review" | "Done";
   priority: "Low" | "Medium" | "High" | "Critical";
   category: "Development" | "Design" | "QA" | "Management" | "Billing" | "Others";

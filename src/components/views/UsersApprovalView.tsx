@@ -104,6 +104,17 @@ export function UsersApprovalView() {
     setCopied(id); setTimeout(() => setCopied(null), 2000);
   };
 
+  const deleteUser = async (id: string, name: string) => {
+    if (!confirm(`Are you sure you want to permanently delete "${name}"? This cannot be undone.`)) return;
+    const res = await apiFetch(`/api/users/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      load();
+    } else {
+      const d = await res.json();
+      alert(d.error || "Failed to delete user.");
+    }
+  };
+
   const canAdmin = self && [Role.SUPER_ADMIN, Role.ADMIN].includes(self.role);
 
   return (
@@ -194,6 +205,15 @@ export function UsersApprovalView() {
                                 )}
                                 {u.status === UserStatus.PENDING && (
                                   <Button onClick={() => updateStatus(u.id, UserStatus.REJECTED)} variant="danger" size="sm">Deny</Button>
+                                )}
+                                {canAdmin && (
+                                  <button
+                                    onClick={() => deleteUser(u.id, u.name)}
+                                    className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                                    title="Delete user"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
                                 )}
                               </>
                             ) : <span className="text-xs text-[#A0A0A0]">You</span>}

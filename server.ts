@@ -146,6 +146,7 @@ async function buildApp() {
   }
 
   const app = express();
+  app.set("trust proxy", 1);
   const PORT = Number(process.env.PORT) || 3000;
   app.use(cookieParser());
 
@@ -169,12 +170,24 @@ async function buildApp() {
     }
   });
 
+  // Vercel's proxy sends both X-Forwarded-For and a standardized Forwarded
+  // header; express-rate-limit refuses to guess between them. Resolve the
+  // client IP ourselves so the limiter never throws mid-request.
+  const ipKeyGenerator = (req: express.Request) => {
+    const xff = req.headers["x-forwarded-for"];
+    if (typeof xff === "string" && xff.length > 0) {
+      return xff.split(",")[0].trim();
+    }
+    return req.ip ?? req.socket.remoteAddress ?? "unknown";
+  };
+
   // General API rate limiter
   const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 600,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: ipKeyGenerator,
   });
   app.use("/api", apiLimiter);
 
@@ -185,6 +198,7 @@ async function buildApp() {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many attempts. Please try again later." },
+    keyGenerator: ipKeyGenerator,
   });
 
   const aiLimiter = rateLimit({
@@ -193,6 +207,7 @@ async function buildApp() {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "AI generation rate limit reached. Please try again later." },
+    keyGenerator: ipKeyGenerator,
   });
 
   const inviteValidateLimiter = rateLimit({
@@ -201,6 +216,7 @@ async function buildApp() {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many validation attempts. Please try again later." },
+    keyGenerator: ipKeyGenerator,
   });
 
   // ─── Auth middleware ──────
@@ -387,6 +403,58 @@ async function buildApp() {
     res.json({ user: (req as any).user });
   });
 
+  app.post("/api/auth/forgot-password", authLimiter, async (req, res) => {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: "Email is required." });
+
+    const user = await dbStore.getUserByUsernameOrEmail(email);
+    if (!user) {
+      return res.json({ success: true, message: "If an account with that email exists, a reset link has been sent." });
+    }
+
+    const token = crypto.randomBytes(32).toString("hex");
+    const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString(); // 1 hour
+    await dbStore.updateUserResetToken(user.id, token, expiry);
+
+    const resetUrl = `${process.env.APP_URL || "http://localhost:3000"}/#/reset-password?token=${token}`;
+
+    try {
+      await deliverFormattedNotification({
+        recipientName: user.name,
+        recipientEmail: user.email,
+        subject: "Password Reset Request",
+        heading: "Reset Your Password",
+        message: "We received a request to reset your password. Click the button below to choose a new password. This link will expire in 1 hour.",
+        actionLabel: "Reset Password",
+        actionUrl: resetUrl,
+      });
+    } catch (e) {
+      console.error("[EMAIL] forgot-password failed:", e);
+    }
+
+    res.json({ success: true, message: "If an account with that email exists, a reset link has been sent." });
+  });
+
+  app.post("/api/auth/reset-password", authLimiter, async (req, res) => {
+    const { token, newPassword } = req.body;
+    if (!token || !newPassword) return res.status(400).json({ error: "Token and new password are required." });
+    if (typeof newPassword !== "string" || newPassword.length < 8) {
+      return res.status(400).json({ error: "Password must be at least 8 characters." });
+    }
+
+    const user = await dbStore.getUserByResetToken(token);
+    if (!user || !(user as any).resetTokenExpiry || new Date((user as any).resetTokenExpiry) < new Date()) {
+      return res.status(400).json({ error: "Invalid or expired reset token." });
+    }
+
+    const passwordHash = await hashPassword(newPassword);
+    await dbStore.updateUserPasswordHash(user.id, passwordHash);
+    await dbStore.updateUserResetToken(user.id, null, null);
+    await dbStore.deleteSessionsForUser(user.id); // Invalidate all active sessions
+
+    res.json({ success: true, message: "Password has been reset successfully. You can now log in with your new password." });
+  });
+
   // ─── Users ─────
   app.get("/api/users", authenticateUser, async (req, res) => {
     const { page, limit, skip } = getPagination(req.query);
@@ -512,6 +580,21 @@ async function buildApp() {
     }
 
     res.json({ success: true, user: updated });
+  });
+
+  app.delete("/api/users/:id", authenticateUser, async (req, res) => {
+    const caller = (req as any).user;
+    if (!isAdminRole(caller.role)) {
+      return res.status(403).json({ error: "Only administrators can delete users." });
+    }
+    if (caller.id === req.params.id) {
+      return res.status(400).json({ error: "You cannot delete your own account." });
+    }
+
+    const deleted = await dbStore.deleteUser(req.params.id);
+    if (!deleted) return res.status(404).json({ error: "User not found." });
+
+    res.json({ success: true });
   });
 
   // ─── Projects ──────
@@ -840,6 +923,12 @@ async function buildApp() {
 
     const allUsers = await dbStore.getUsers();
 
+    // In-app notifications are cheap and reliable — keep these awaited so
+    // they're guaranteed to exist by the time the response is sent.
+    // Emails go out in parallel and are fire-and-forget: a slow/failed
+    // provider call must never block or fail task creation.
+    const emailJobs: Promise<void>[] = [];
+
     for (const asn of task.assignees) {
       if (asn.userId) {
         await dbStore.createNotification(
@@ -850,8 +939,8 @@ async function buildApp() {
         );
         const memberUser = allUsers.find(u => u.id === asn.userId);
         if (memberUser && memberUser.email) {
-          try {
-            await deliverFormattedNotification({
+          emailJobs.push(
+            deliverFormattedNotification({
               recipientName: memberUser.name,
               recipientEmail: memberUser.email,
               subject: `New Task Assignment: ${task.title}`,
@@ -865,10 +954,8 @@ async function buildApp() {
                 { label: "Specified Due Date", value: task.dueDate },
                 { label: "Target Workspace Duration", value: `${task.estimatedHours} Hours` },
               ],
-            });
-          } catch (e) {
-            console.error("[EMAIL] task-assignment notification failed:", e);
-          }
+            }).then(() => { }).catch((e) => console.error("[EMAIL] task-assignment notification failed:", e))
+          );
         }
       } else if (asn.teamId) {
         const teamMembers = allUsers.filter(u => u.teamId === asn.teamId);
@@ -880,8 +967,8 @@ async function buildApp() {
             project.id
           );
           if (u.email) {
-            try {
-              await deliverFormattedNotification({
+            emailJobs.push(
+              deliverFormattedNotification({
                 recipientName: u.name,
                 recipientEmail: u.email,
                 subject: `Team Task Assigned: ${task.title}`,
@@ -894,16 +981,22 @@ async function buildApp() {
                   { label: "Squad Allocation", value: "Assigned Squad" },
                   { label: "Due Date", value: task.dueDate },
                 ],
-              });
-            } catch (e) {
-              console.error("[EMAIL] team-task notification failed:", e);
-            }
+              }).then(() => { }).catch((e) => console.error("[EMAIL] team-task notification failed:", e))
+            );
           }
         }
       }
     }
 
     await dbStore.createActivity(task.projectId, caller.id, caller.name, "task_created", `Created task: "${task.title}" (Priority: ${task.priority})`);
+
+    // Give emails a bounded window to finish before responding — on Vercel,
+    // background work isn't guaranteed to run after the response is sent,
+    // but we also don't want task creation to hang waiting on all of them.
+    await Promise.race([
+      Promise.allSettled(emailJobs),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]);
 
     res.status(201).json(task);
   });

@@ -2,20 +2,13 @@ import React, { useState, useEffect, useRef } from "react";
 import { Bold, Italic, Code, Link, Heading1, List, Sparkles, AlertCircle } from "lucide-react";
 import DOMPurify from "dompurify";
 import { apiFetch } from "@/src/lib/api";
+import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
 
 interface MarkdownEditorProps {
   value: string;
   onChange: (val: string) => void;
   placeholder?: string;
   projectId?: string;
-}
-
-function renderInlineMarkdown(line: string): string {
-  return line
-    .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-    .replace(/\*(.*?)\*/g, "<em>$1</em>")
-    .replace(/`(.*?)`/g, "<code class='bg-[#F4F4F4] px-1 rounded text-xs font-mono'>$1</code>")
-    .replace(/\[(.*?)\]\((.*?)\)/g, "<a href='$2' class='text-[#0038BC] underline'>$1</a>");
 }
 
 export function MarkdownEditor({ value, onChange, placeholder = "Write something...", projectId }: MarkdownEditorProps) {
@@ -113,14 +106,14 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
             placeholder={placeholder} rows={4}
             className="w-full px-3 py-2.5 text-sm text-[#111111] placeholder:text-[#A0A0A0] focus:outline-none resize-y" />
         ) : (
-          <div className="min-h-25 px-3 py-2.5 text-sm text-slate-600 prose prose-sm max-w-none">
-            {value.trim() ? value.split("\n").map((line, i) => {
-              const html = renderInlineMarkdown(line);
-              if (line.startsWith("# ")) return <h3 key={i} className="font-semibold text-[#111111]">{line.slice(2)}</h3>;
-              if (line.startsWith("- ")) return <li key={i} className="ml-4 list-disc">{line.slice(2)}</li>;
-              return <p key={i} dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }} />;
-            }) : <span className="text-[#A0A0A0] italic">Nothing to preview.</span>}
-          </div>
+          <div
+            className="min-h-25 px-3 py-2.5 text-sm text-slate-600 prose prose-sm max-w-none"
+            dangerouslySetInnerHTML={{
+              __html: value.trim()
+                ? DOMPurify.sanitize(renderMarkdownToHtml(value))
+                : "<span class='text-[#A0A0A0] italic'>Nothing to preview.</span>",
+            }}
+          />
         )}
 
         {/* Mention dropdown */}

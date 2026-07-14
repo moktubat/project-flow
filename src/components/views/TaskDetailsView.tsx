@@ -17,6 +17,8 @@ import {
 import DOMPurify from "dompurify";
 import { generateWithGemini } from "@/src/lib/ai-generate.js";
 import { apiFetch } from "@/src/lib/api.js";
+import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
+import { ImageAttachments } from "../ImageAttachments.js";
 
 // ─── Inline-editable title ────────────────────────────────────────────────────
 function EditableTitle({
@@ -73,7 +75,7 @@ function EditableTitle({
 
 // ─── Sub-task list (fixed) ────────────────────────────────────────────────────
 function SubTaskList({
-  subTasks,
+  subTasks: initialSubTasks,
   onUpdate,
 }: {
   subTasks: SubTask[];
@@ -85,12 +87,18 @@ function SubTaskList({
   const [editId, setEditId] = useState<string | null>(null);
   const [editVal, setEditVal] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
+  const [localSubTasks, setLocalSubTasks] = useState(initialSubTasks);
+
+  useEffect(() => {
+    setLocalSubTasks(initialSubTasks);
+  }, [initialSubTasks]);
 
   const toggle = async (id: string) => {
     setSaving(true);
-    const updated = subTasks.map((s) =>
+    const updated = localSubTasks.map((s) =>
       s.id === id ? { ...s, completed: !s.completed } : s
     );
+    setLocalSubTasks(updated);
     await onUpdate(updated);
     setSaving(false);
   };
@@ -104,7 +112,9 @@ function SubTaskList({
       completed: false,
       createdAt: new Date().toISOString(),
     };
-    await onUpdate([...subTasks, sub]);
+    const updated = [...localSubTasks, sub];
+    setLocalSubTasks(updated);
+    await onUpdate(updated);
     setNewTitle("");
     setAdding(false);
     setSaving(false);
@@ -112,14 +122,18 @@ function SubTaskList({
 
   const deleteS = async (id: string) => {
     setSaving(true);
-    await onUpdate(subTasks.filter((s) => s.id !== id));
+    const updated = localSubTasks.filter((s) => s.id !== id);
+    setLocalSubTasks(updated);
+    await onUpdate(updated);
     setSaving(false);
   };
 
   const saveEdit = async (id: string) => {
     if (!editVal.trim()) return;
     setSaving(true);
-    await onUpdate(subTasks.map((s) => s.id === id ? { ...s, title: editVal.trim() } : s));
+    const updated = localSubTasks.map((s) => (s.id === id ? { ...s, title: editVal.trim() } : s));
+    setLocalSubTasks(updated);
+    await onUpdate(updated);
     setEditId(null);
     setSaving(false);
   };
@@ -133,9 +147,9 @@ function SubTaskList({
   const handleAiSuggest = async () => {
     setAiGenerating(true);
     try {
-      const existingTitles = subTasks.map((s) => `- ${s.title}`).join("\n");
+      const existingTitles = localSubTasks.map((s) => `- ${s.title}`).join("\n");
       const text = await generateWithGemini(
-        `Given these existing sub-tasks for a software development task:\n${existingTitles || "(none yet)"}\n\nSuggest 5 concise, actionable sub-tasks (each under 8 words). Return ONLY a plain list, one per line, no numbers or bullets.`
+        `Given these existing sub-tasks for a software development task:\n${existingTitles || "(none yet)"}\nSuggest 5 concise, actionable sub-tasks (each under 8 words). Return ONLY a plain list, one per line, no numbers or bullets.`
       );
       const suggestions = text.split("\n").filter((l) => l.trim()).slice(0, 5);
       const newSubs: SubTask[] = suggestions.map((title) => ({
@@ -144,7 +158,9 @@ function SubTaskList({
         completed: false,
         createdAt: new Date().toISOString(),
       }));
-      await onUpdate([...subTasks, ...newSubs]);
+      const updated = [...localSubTasks, ...newSubs];
+      setLocalSubTasks(updated);
+      await onUpdate(updated);
     } catch (e: any) {
       alert("AI suggestion failed: " + e.message);
     } finally {
@@ -152,7 +168,7 @@ function SubTaskList({
     }
   };
 
-  const done = subTasks.filter((s) => s.completed).length;
+  const done = localSubTasks.filter((s) => s.completed).length;
 
   return (
     <div className="bg-white border border-[#E8E8E8] rounded-xl p-4">
@@ -161,9 +177,9 @@ function SubTaskList({
           <CheckSquare className="w-3.5 h-3.5 text-slate-500" />
           <p className="text-sm font-medium text-[#111111]">
             Sub-tasks
-            {subTasks.length > 0 && (
+            {localSubTasks.length > 0 && (
               <span className="ml-1.5 text-xs font-normal text-slate-500">
-                {done}/{subTasks.length}
+                {done}/{localSubTasks.length}
               </span>
             )}
           </p>
@@ -190,17 +206,15 @@ function SubTaskList({
         </div>
       </div>
 
-      {/* Progress bar */}
-      {subTasks.length > 0 && (
+      {localSubTasks.length > 0 && (
         <div className="w-full h-1.5 bg-[#EEEEEE] rounded-full mb-3">
           <div
             className="h-full bg-green-500 rounded-full transition-all duration-300"
-            style={{ width: `${Math.round((done / subTasks.length) * 100)}%` }}
+            style={{ width: `${Math.round((done / localSubTasks.length) * 100)}%` }}
           />
         </div>
       )}
 
-      {/* Add input — shown at TOP when adding */}
       {adding && (
         <div className="flex items-center gap-2 mb-3 p-2 bg-[#F7F8FA] border border-[#0038BC]/20 rounded-lg">
           <input
@@ -228,7 +242,7 @@ function SubTaskList({
       )}
 
       <div className="space-y-1.5">
-        {subTasks.map((s) =>
+        {localSubTasks.map((s) =>
           editId === s.id ? (
             <div key={s.id} className="flex items-center gap-2 p-1.5 bg-[#F7F8FA] rounded-lg">
               <input
@@ -250,36 +264,53 @@ function SubTaskList({
             </div>
           ) : (
             <div key={s.id} className="flex items-center gap-2.5 group px-1 py-1 rounded-lg hover:bg-[#F7F8FA] transition-colors">
-              <button
-                onClick={() => toggle(s.id)}
-                disabled={saving}
-                className={`shrink-0 transition-colors disabled:opacity-50 ${s.completed ? "text-green-500" : "text-[#D0D0D0] hover:text-[#A0A0A0]"}`}
-              >
-                {s.completed ? <CheckCircle2 className="w-4 h-4" /> : <Circle className="w-4 h-4" />}
-              </button>
-              <span className={`flex-1 text-sm transition-all ${s.completed ? "line-through text-[#A0A0A0]" : "text-slate-600"}`}>
-                {s.title}
-              </span>
-              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="flex items-center gap-2.5 w-full">
                 <button
-                  onClick={() => { setEditVal(s.title); setEditId(s.id); }}
-                  className="p-1 text-[#A0A0A0] hover:text-[#0038BC] hover:bg-primary-light rounded"
-                >
-                  <Pencil className="w-3 h-3" />
-                </button>
-                <button
-                  onClick={() => deleteS(s.id)}
+                  onClick={() => toggle(s.id)}
                   disabled={saving}
-                  className="p-1 text-[#A0A0A0] hover:text-red-600 hover:bg-red-50 rounded disabled:opacity-50"
+                  className={`shrink-0 transition-colors disabled:opacity-50 ${s.completed ? "text-green-500" : "text-[#D0D0D0] hover:text-[#A0A0A0]"}`}
                 >
-                  <Trash2 className="w-3 h-3" />
+                  {s.completed ? <CheckCircle2 className="w-4 h-4" /> : <Circle className="w-4 h-4" />}
                 </button>
+                <span className={`flex-1 text-sm transition-all ${s.completed ? "line-through text-[#A0A0A0]" : "text-slate-600"}`}>
+                  {s.title}
+                </span>
+                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <button
+                    onClick={() => { setEditVal(s.title); setEditId(s.id); }}
+                    className="p-1 text-[#A0A0A0] hover:text-[#0038BC] hover:bg-primary-light rounded"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                  <button
+                    onClick={() => deleteS(s.id)}
+                    disabled={saving}
+                    className="p-1 text-[#A0A0A0] hover:text-red-600 hover:bg-red-50 rounded disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
+              {/* SUB-TASK IMAGES */}
+              <div className="pl-6.5 mt-1.5">
+                <ImageAttachments
+                  compact
+                  images={s.images ?? []}
+                  onChange={async (next) => {
+                    setSaving(true);
+                    try {
+                      await onUpdate(localSubTasks.map((t) => t.id === s.id ? { ...t, images: next } : t));
+                    } catch (e) {
+                    }
+                    setSaving(false);
+                  }}
+                />
               </div>
             </div>
           )
         )}
-
-        {subTasks.length === 0 && !adding && (
+        {localSubTasks.length === 0 && !adding && (
           <button
             onClick={() => setAdding(true)}
             className="w-full py-4 border-2 border-dashed border-[#E8E8E8] rounded-lg text-xs text-[#A0A0A0] hover:border-[#0038BC] hover:text-[#0038BC] transition-colors"
@@ -729,7 +760,7 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
             ) : task.richTextDesc ? (
               <div
                 className="prose prose-sm max-w-none text-slate-600"
-                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(task.richTextDesc) }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(renderMarkdownToHtml(task.richTextDesc)) }}
               />
             ) : (
               <button
@@ -739,6 +770,21 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
                 + Add description
               </button>
             )}
+          </div>
+
+          {/* Description image attachments */}
+          <div className="bg-white border border-[#E8E8E8] rounded-xl p-4">
+            <ImageAttachments
+              images={task.images ?? []}
+              onChange={async (next) => {
+                try {
+                  await updateTask({ images: next } as any);
+                  await reloadTask();
+                } catch (e) {
+                  alert("Failed to save images. Check console for details.");
+                }
+              }}
+            />
           </div>
 
           {/* Sub-tasks */}

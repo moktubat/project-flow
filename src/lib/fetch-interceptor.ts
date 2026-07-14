@@ -8,8 +8,6 @@ function handleAuthFailure(url: string): void {
     if (loggingOut) return;
 
     loggingOut = true;
-    console.warn(`[fetch-interceptor] 401 on ${url} — triggering logout`);
-
     try {
         useUIStore.getState().logout();
     } catch {

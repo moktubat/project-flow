@@ -24,6 +24,7 @@ import DOMPurify from "dompurify";
 import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
 import { generateWithGemini } from "@/src/lib/ai-generate.js";
 import { apiFetch } from "@/src/lib/api.js";
+import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
 
 const SEL = "w-full px-3 py-2 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC] focus:ring-2 focus:ring-[#0038BC]/10";
 
@@ -302,8 +303,10 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
     e.preventDefault();
     if (!fName.trim() || !fUrl.trim()) { setFErr("Name and URL are required."); return; }
     setFBusy(true); setFErr(null);
-    try { await uploadFile(fName, fUrl); setFilePanel(false); setFName(""); setFUrl(""); }
-    catch (e: any) { setFErr(e.message); }
+    try {
+      await uploadFile({ name: fName, url: fUrl });
+      setFilePanel(false); setFName(""); setFUrl("");
+    } catch (e: any) { setFErr(e.message); }
     finally { setFBusy(false); }
   };
 
@@ -499,7 +502,7 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
                     {project.richTextDescription ? (
                       <div
                         className="prose prose-sm max-w-none text-slate-600"
-                        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(project.richTextDescription) }}
+                        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(renderMarkdownToHtml(project.richTextDescription)) }}
                       />
                     ) : (
                       <button
@@ -696,7 +699,7 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
             <AssigneePicker
               users={users}
               teams={teams}
-              selected={tAsgn.map((id) => ({ userId: id }))}
+              selected={tAsgn}
               onChange={(next) => setTAsgn(next as any)}
               recentIds={project.recentAssignees}
             />

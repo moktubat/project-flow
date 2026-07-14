@@ -15,6 +15,11 @@ export async function uploadFileToCloudinary(
     });
 
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
+
+    if (!res.ok) throw new Error(data.error || "Upload failed");
+    if (!data.url) {
+        throw new Error("Server did not return an image URL.");
+    }
+
     return data;
 }
