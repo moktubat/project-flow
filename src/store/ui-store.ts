@@ -17,7 +17,8 @@ interface UIState {
 
 export function getPathFromHash(): string {
   const hash = window.location.hash || "#/dashboard";
-  return hash.replace(/^#\//, "") || "dashboard";
+  const path = hash.replace(/^#\//, "").split("?")[0];
+  return path || "dashboard";
 }
 
 export const useUIStore = create<UIState>((set) => ({

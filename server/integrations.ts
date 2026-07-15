@@ -124,7 +124,7 @@ export async function uploadToCloudinary(
     const isRawFile = !/\.(jpe?g|png|gif|webp|bmp|tiff|heic)$/i.test(filename);
     const sanitized = filename.replace(/[,/\\]/g, "_");
     const lastDot = sanitized.lastIndexOf(".");
-    const publicId = isRawFile && lastDot > 0 ? sanitized.slice(0, lastDot) : sanitized;
+    const publicId = lastDot > 0 ? sanitized.slice(0, lastDot) : sanitized;
     const ext = isRawFile && lastDot > 0 ? sanitized.slice(lastDot + 1).toLowerCase() : undefined;
 
     const result = await cloudinary.uploader.upload(base64Data, {

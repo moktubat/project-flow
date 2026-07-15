@@ -150,6 +150,10 @@ async function buildApp() {
   const PORT = Number(process.env.PORT) || 3000;
   app.use(cookieParser());
 
+  app.use((req, res, next) => {
+    waitForDbReady().finally(next);
+  });
+
   // Add Helmet for security headers (X-Content-Type-Options,
   app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
 

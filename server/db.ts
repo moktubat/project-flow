@@ -113,32 +113,65 @@ let jsonSessionPurgeInterval: ReturnType<typeof setInterval> | null = null;
 // ------ MONGOOSE CONFIGURATION AND FALLBACK ------
 const MONGODB_URI = process.env.MONGODB_URI;
 let isMongoConnected = false;
+let jsonFallbackGcStarted = false;
+let mongoConnectPromise: Promise<void> | null = null;
+let lastMongoAttemptFailedAt = 0;
+const MONGO_RETRY_COOLDOWN_MS = 5000;
 
-let mongoReadyPromise: Promise<void> = Promise.resolve();
-
-if (MONGODB_URI) {
-  mongoReadyPromise = mongoose
-    .connect(MONGODB_URI)
-    .then(() => {
-      isMongoConnected = true;
-      console.log("[MONGO SUCCESS] Connected to MongoDB Atlas instance successfully.");
-    })
-    .catch((err) => {
-      console.error("[MONGO CONNECTION ERROR] Failed to connect to MongoDB:", err.message);
-      console.log("[DATABASES] Using server/store.json local storage fallback engine.");
-      isMongoConnected = false;
-      // Start the session GC loop for the JSON fallback
-      purgeExpiredSessionsFromJson();
-      jsonSessionPurgeInterval = setInterval(purgeExpiredSessionsFromJson, 60 * 60 * 1000);
-    });
-} else {
-  console.log("[DATABASES INFO] No MONGODB_URI environment variable detected. Running local storage fallback.");
-  // Start the session GC loop immediately for the JSON fallback
+function startJsonFallbackGcOnce() {
+  if (jsonFallbackGcStarted) return;
+  jsonFallbackGcStarted = true;
   purgeExpiredSessionsFromJson();
   jsonSessionPurgeInterval = setInterval(purgeExpiredSessionsFromJson, 60 * 60 * 1000);
 }
 
-export const waitForDbReady = () => mongoReadyPromise;
+mongoose.connection.on("connected", () => { isMongoConnected = true; });
+mongoose.connection.on("reconnected", () => { isMongoConnected = true; });
+mongoose.connection.on("disconnected", () => { isMongoConnected = false; });
+mongoose.connection.on("error", (err: any) => {
+  isMongoConnected = false;
+  console.error("[MONGO CONNECTION ERROR]", err?.message ?? err);
+});
+
+async function connectMongo(): Promise<void> {
+  try {
+    await mongoose.connect(MONGODB_URI as string, {
+      serverSelectionTimeoutMS: 8000,
+      socketTimeoutMS: 20000,
+      maxPoolSize: 10,
+    });
+    isMongoConnected = true;
+    console.log("[MONGO SUCCESS] Connected to MongoDB Atlas instance successfully.");
+  } catch (err: any) {
+    isMongoConnected = false;
+    lastMongoAttemptFailedAt = Date.now();
+    console.error("[MONGO CONNECTION ERROR] Failed to connect to MongoDB:", err.message);
+    console.log("[DATABASES] Temporarily using server/store.json local storage fallback engine.");
+    startJsonFallbackGcOnce();
+  } finally {
+    mongoConnectPromise = null;
+  }
+}
+
+export async function waitForDbReady(): Promise<void> {
+  if (!MONGODB_URI) {
+    startJsonFallbackGcOnce();
+    return;
+  }
+  if (mongoose.connection.readyState === 1) {
+    isMongoConnected = true;
+    return;
+  }
+  if (mongoConnectPromise) {
+    await mongoConnectPromise;
+    return;
+  }
+  if (Date.now() - lastMongoAttemptFailedAt < MONGO_RETRY_COOLDOWN_MS) {
+    return;
+  }
+  mongoConnectPromise = connectMongo();
+  await mongoConnectPromise;
+}
 
 // Custom Mongoose Schemas using custom String primary keys (usr_..., proj_..., etc.)
 const UserSchema = new mongoose.Schema({

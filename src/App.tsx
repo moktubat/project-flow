@@ -31,14 +31,18 @@ export default function App() {
 
   useEffect(() => {
     fetch("/api/auth/session", { credentials: "include" })
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d) => {
-        setSession(d.user);
+      .then((r) => {
+        if (r.ok) return r.json().then((d) => setSession(d.user));
+
+        if (r.status === 401 || r.status === 403) {
+          localStorage.removeItem("projectflow_user");
+          localStorage.removeItem("projectflow_token");
+          setSession(null);
+          return;
+        }
       })
       .catch(() => {
-        localStorage.removeItem("projectflow_user");
-        localStorage.removeItem("projectflow_token");
-        setSession(null);
+        // Network error — same reasoning, keep the cached session.
       });
   }, [setSession]);
 

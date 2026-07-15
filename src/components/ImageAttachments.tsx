@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import { ImageIcon, X, Upload, Download } from "lucide-react";
 import { uploadFileToCloudinary } from "../lib/cloudinary-upload.js";
 
-const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"];
+const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 interface ImageAttachmentsProps {
     images: string[];
