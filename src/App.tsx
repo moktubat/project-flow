@@ -42,7 +42,6 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Network error — same reasoning, keep the cached session.
       });
   }, [setSession]);
 
