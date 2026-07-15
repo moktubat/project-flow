@@ -324,6 +324,7 @@ function SubTaskList({
 }
 
 // ─── Comment item (editable) ──────────────────────────────────────────────────
+// ─── Comment item (editable) ──────────────────────────────────────────────────
 function CommentItem({
   comment,
   currentUserId,
@@ -331,17 +332,18 @@ function CommentItem({
 }: {
   comment: any;
   currentUserId: string;
-  onEdit: (id: string, content: string) => Promise<void>;
+  onEdit: (id: string, content: string, images?: string[]) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(comment.content);
   const [saving, setSaving] = useState(false);
   const isOwn = comment.userId === currentUserId;
+  const [images, setImages] = useState(comment.images ?? []);
 
   const handleSave = async () => {
     if (!draft.trim()) return;
     setSaving(true);
-    await onEdit(comment.id, draft);
+    await onEdit(comment.id, draft, images);
     setSaving(false);
     setEditing(false);
   };
@@ -373,26 +375,40 @@ function CommentItem({
         </div>
       </div>
 
-      {editing ? (
-        <div className="space-y-2">
-          <MarkdownEditor value={draft} onChange={setDraft} placeholder="Edit comment…" />
-          <div className="flex gap-2">
-            <Button size="sm" variant="primary" isLoading={saving} onClick={handleSave}>Save</Button>
-            <Button size="sm" variant="outline" onClick={() => { setEditing(false); setDraft(comment.content); }}>Cancel</Button>
-          </div>
-        </div>
-      ) : (
+      {!editing && (
         <div
-          className="text-sm text-slate-600 prose prose-sm max-w-none"
+          className="text-sm text-slate-600 prose prose-sm max-w-none mb-2"
           dangerouslySetInnerHTML={{
             __html: DOMPurify.sanitize(
-              DOMPurify.sanitize(comment.content).replace(
+              renderMarkdownToHtml(comment.content).replace(
                 /@(\w+)/g,
                 "<span class='text-[#0038BC] font-medium'>@$1</span>"
               )
             ),
           }}
         />
+      )}
+
+      {!editing && images.length > 0 && (
+        <div className="mt-2">
+          <ImageAttachments compact images={images} onChange={() => { }} />
+        </div>
+      )}
+
+      {editing && (
+        <div className="space-y-2">
+          <MarkdownEditor value={draft} onChange={setDraft} placeholder="Edit comment…" />
+          <ImageAttachments
+            images={images}
+            onChange={async (next) => setImages(next)}
+            label="Comment Images"
+            compact
+          />
+          <div className="flex gap-2">
+            <Button size="sm" variant="primary" isLoading={saving} onClick={handleSave}>Save</Button>
+            <Button size="sm" variant="outline" onClick={() => { setEditing(false); setDraft(comment.content); setImages(comment.images ?? []); }}>Cancel</Button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -648,20 +664,24 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
     finally { setCommBusy(false); }
   };
 
-  // Comment editing — uses a direct API call since useComments doesn't expose edit
-  const handleEditComment = async (id: string, content: string) => {
+  const handleEditComment = async (id: string, content: string, images?: string[]) => {
     try {
       const res = await apiFetch(`/api/comments/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: DOMPurify.sanitize(content) }),
+        body: JSON.stringify({
+          content: DOMPurify.sanitize(content),
+          images: images ?? []
+        }),
       });
       if (res.ok) {
         reloadComments();
       } else {
-        reloadComments();
+        alert("Failed to update comment.");
       }
-    } catch { reloadComments(); }
+    } catch {
+      alert("Failed to update comment.");
+    }
   };
 
   const SEL =

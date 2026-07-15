@@ -251,9 +251,28 @@ async function buildApp() {
     next();
   };
 
-  const canManageProject = (caller: any, project: any): boolean => {
+  // Project Settings (Cover, Description, Files, Export CSV, Delete Project)
+  const canManageProjectSettings = (caller: any, project: any): boolean => {
     if (isManagerRole(caller.role)) return true;
     if (project.ownerId === caller.id) return true;
+    if (caller.role === Role.TEAM_LEAD && Array.isArray(project.members) && project.members.includes(caller.id)) return true;
+    return false;
+  };
+
+  // Task Management (Create, Edit, Delete, Upload Images, Change Status)
+  const canManageTasks = (caller: any, project: any): boolean => {
+    if (isManagerRole(caller.role)) return true;
+    if (project.ownerId === caller.id) return true;
+    if (caller.role === Role.TEAM_LEAD && Array.isArray(project.members) && project.members.includes(caller.id)) return true;
+    if (Array.isArray(project.members) && project.members.includes(caller.id)) return true;
+    return false;
+  };
+
+  const canEditTask = (caller: any, project: any, task: any): boolean => {
+    if (isManagerRole(caller.role)) return true;
+    if (project.ownerId === caller.id) return true;
+    if (Array.isArray(project.members) && project.members.includes(caller.id)) return true;
+    if (Array.isArray(task.assignees) && task.assignees.some((a: any) => a.userId === caller.id)) return true;
     return false;
   };
 
@@ -699,7 +718,7 @@ async function buildApp() {
       return;
     }
 
-    if (!canManageProject(caller, project)) {
+    if (!canManageProjectSettings(caller, project)) {
       res.status(403).json({ error: "You don't have permission to edit this project." });
       return;
     }
@@ -728,7 +747,7 @@ async function buildApp() {
       return;
     }
 
-    if (!canManageProject(caller, project)) {
+    if (!canManageProjectSettings(caller, project)) {
       res.status(403).json({ error: "You don't have permission to delete this project." });
       return;
     }
@@ -777,7 +796,7 @@ async function buildApp() {
       return;
     }
 
-    if (!canManageProject(caller, project)) {
+    if (!canManageProjectSettings(caller, project)) {
       res.status(403).json({ error: "You don't have permission to export this project's hours." });
       return;
     }
@@ -892,7 +911,7 @@ async function buildApp() {
       return;
     }
 
-    if (!canManageProject(caller, project)) {
+    if (!canManageTasks(caller, project)) {
       res.status(403).json({ error: "You don't have permission to add tasks to this project." });
       return;
     }
@@ -1039,7 +1058,7 @@ async function buildApp() {
     }
 
     const project = await dbStore.getProjectById(task.projectId);
-    if (!project || !canManageProject(caller, project)) {
+    if (!project || !canEditTask(caller, project, task)) {
       res.status(403).json({ error: "You don't have permission to edit this task." });
       return;
     }
@@ -1229,7 +1248,7 @@ async function buildApp() {
     }
 
     const project = await dbStore.getProjectById(task.projectId);
-    if (!project || !canManageProject(caller, project)) {
+    if (!project || !canManageTasks(caller, project)) {
       res.status(403).json({ error: "You don't have permission to delete this task." });
       return;
     }
@@ -1277,13 +1296,13 @@ async function buildApp() {
 
   app.post("/api/comments", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
-    const { taskId, content } = req.body;
+    const { taskId, content, images } = req.body;
     if (!taskId || !content) {
       res.status(400).json({ error: "TaskId and rich comment content are required." });
       return;
     }
 
-    const comment = await dbStore.createComment(taskId, caller.id, content);
+    const comment = await dbStore.createComment(taskId, caller.id, content, images || []);
 
     const taskObj = await dbStore.getTaskById(taskId);
     if (taskObj) {
@@ -1342,7 +1361,7 @@ async function buildApp() {
 
   app.put("/api/comments/:id", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
-    const { content } = req.body;
+    const { content, images } = req.body;
     if (!content || typeof content !== "string") {
       res.status(400).json({ error: "Comment content is required." });
       return;
@@ -1358,7 +1377,7 @@ async function buildApp() {
       return;
     }
 
-    const updated = await dbStore.updateComment(req.params.id, content);
+    const updated = await dbStore.updateComment(req.params.id, content, images);
     res.json(updated);
   });
 
@@ -1600,7 +1619,7 @@ async function buildApp() {
       return;
     }
 
-    if (!canManageProject(caller, project)) {
+    if (!canManageProjectSettings(caller, project)) {
       res.status(403).json({ error: "You don't have permission to attach files to this project." });
       return;
     }
@@ -1655,7 +1674,7 @@ async function buildApp() {
       return;
     }
 
-    if (!canManageProject(caller, project)) {
+    if (!canManageProjectSettings(caller, project)) {
       res.status(403).json({ error: "You don't have permission to remove files from this project." });
       return;
     }
@@ -1705,7 +1724,7 @@ async function buildApp() {
     try {
       if (type === "project") {
         const project = await dbStore.getProjectById(id);
-        if (project && !canManageProject(caller, project)) {
+        if (project && !canManageProjectSettings(caller, project)) {
           res.status(403).json({ error: "You don't have permission to restore this project." });
           return;
         }
@@ -1718,7 +1737,7 @@ async function buildApp() {
         const task = await dbStore.getTaskById(id);
         if (task) {
           const project = await dbStore.getProjectById(task.projectId);
-          if (project && !canManageProject(caller, project)) {
+          if (project && !canManageTasks(caller, project)) {
             res.status(403).json({ error: "You don't have permission to restore this task." });
             return;
           }
@@ -1742,7 +1761,7 @@ async function buildApp() {
     try {
       if (type === "project") {
         const project = await dbStore.getProjectById(id);
-        if (project && !canManageProject(caller, project)) {
+        if (project && !canManageProjectSettings(caller, project)) {
           res.status(403).json({ error: "You don't have permission to permanently delete this project." });
           return;
         }
@@ -1764,7 +1783,7 @@ async function buildApp() {
         const task = await dbStore.getTaskById(id);
         if (task) {
           const project = await dbStore.getProjectById(task.projectId);
-          if (project && !canManageProject(caller, project)) {
+          if (project && !canManageTasks(caller, project)) {
             res.status(403).json({ error: "You don't have permission to permanently delete this task." });
             return;
           }

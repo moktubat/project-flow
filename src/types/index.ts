@@ -130,7 +130,9 @@ export interface Comment {
   userName: string;
   userRole: string;
   content: string;
+  images?: string[];
   createdAt: string;
+  editedAt?: string;
 }
 
 export interface Notification {

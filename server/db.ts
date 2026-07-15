@@ -259,6 +259,7 @@ const CommentSchema = new mongoose.Schema({
   userName: { type: String, required: true },
   userRole: { type: String, required: true },
   content: { type: String, required: true },
+  images: { type: [String], default: [] },
   createdAt: { type: String, required: true },
   editedAt: { type: String },
 }, { versionKey: false, _id: false });
