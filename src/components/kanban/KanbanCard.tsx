@@ -37,10 +37,15 @@ export function KanbanCard({ task, users, isDragOverlay = false }: KanbanCardPro
     zIndex: isDragging ? 999 : undefined,
   };
 
-  const getUserInitial = (id: string) =>
-    users.find((u) => u.id === id)?.name.charAt(0).toUpperCase() ?? "?";
-  const getUserName = (id: string) =>
-    users.find((u) => u.id === id)?.name ?? "Unknown";
+  const getUserInitial = (id: string) => {
+    const user = users.find((u) => u.id === id);
+    return user ? user.name.charAt(0).toUpperCase() : "?";
+  };
+
+  const getUserName = (id: string) => {
+    const user = users.find((u) => u.id === id);
+    return user ? user.name : "Unknown";
+  };
 
   const handleClick = (e: React.MouseEvent) => {
     if (!isDragging && !isDragOverlay) {

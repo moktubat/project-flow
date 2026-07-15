@@ -168,7 +168,7 @@ async function buildApp() {
   // Separate body-size limits.
   app.use((req, res, next) => {
     if (req.path === "/api/cloudinary/upload") {
-      express.json({ limit: "15mb" })(req, res, next);
+      express.json({ limit: "22mb" })(req, res, next);
     } else {
       express.json({ limit: "256kb" })(req, res, next);
     }
@@ -273,6 +273,12 @@ async function buildApp() {
     const { name, username, email, password, isInvitation, inviteToken, role, teamId } = req.body;
     if (!name || !username || !email || !password) {
       res.status(400).json({ error: "All fields are required." });
+      return;
+    }
+    const USERNAME_RE = /^[a-zA-Z0-9._-]{3,20}$/;
+    const cleanUsername = String(username).trim();
+    if (!USERNAME_RE.test(cleanUsername)) {
+      res.status(400).json({ error: "Username must be 3-20 characters: letters, numbers, dots, hyphens, or underscores only — no spaces." });
       return;
     }
     if (typeof password !== "string" || password.length < 8) {
@@ -810,6 +816,25 @@ async function buildApp() {
     return { page, limit, skip: (page - 1) * limit };
   }
 
+  async function ensureAssigneesAreMembers(project: any, assignees: { userId?: string; teamId?: string }[], allUsers: any[]) {
+    const idsToAdd = new Set<string>();
+    for (const a of assignees) {
+      if (a.userId) idsToAdd.add(a.userId);
+      if (a.teamId) allUsers.filter(u => u.teamId === a.teamId).forEach(u => idsToAdd.add(u.id));
+    }
+    const current = new Set(project.members || []);
+    let changed = false;
+    for (const id of idsToAdd) {
+      if (!current.has(id)) {
+        current.add(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await dbStore.updateProject(project.id, { members: Array.from(current) } as any);
+    }
+  }
+
   app.get("/api/tasks", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
     const { projectId } = req.query;
@@ -904,6 +929,8 @@ async function buildApp() {
       }
     }
 
+    const allUsers = await dbStore.getUsers();
+    await ensureAssigneesAreMembers(project, cleanAssignees, allUsers);
 
     const task = await dbStore.createTask({
       projectId,
@@ -924,8 +951,6 @@ async function buildApp() {
       const merged = [...ids, ...existing.filter((id: string) => !ids.includes(id))].slice(0, 25);
       await dbStore.updateProject(projectId, { recentAssignees: merged } as any);
     }
-
-    const allUsers = await dbStore.getUsers();
 
     // In-app notifications are cheap and reliable — keep these awaited so
     // they're guaranteed to exist by the time the response is sent.
@@ -1096,6 +1121,8 @@ async function buildApp() {
         const existing = (project as any).recentAssignees || [];
         const merged = [...ids, ...existing.filter((id: string) => !ids.includes(id))].slice(0, 25);
         await dbStore.updateProject(task.projectId, { recentAssignees: merged } as any);
+        const allUsersForMembership = await dbStore.getUsers();
+        await ensureAssigneesAreMembers(project, patch.assignees, allUsersForMembership);
       }
     }
 

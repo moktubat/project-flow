@@ -122,7 +122,9 @@ export async function uploadToCloudinary(
   }
   try {
     const isRawFile = !/\.(jpe?g|png|gif|webp|bmp|tiff|heic)$/i.test(filename);
-    const sanitized = filename.replace(/[,/\\]/g, "_");
+    const sanitized = filename
+      .replace(/[,/\\]/g, "_")
+      .replace(/[^a-zA-Z0-9._-]/g, "_");
     const lastDot = sanitized.lastIndexOf(".");
     const publicId = lastDot > 0 ? sanitized.slice(0, lastDot) : sanitized;
     const ext = isRawFile && lastDot > 0 ? sanitized.slice(lastDot + 1).toLowerCase() : undefined;

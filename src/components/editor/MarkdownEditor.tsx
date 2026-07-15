@@ -77,7 +77,7 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
   ];
 
   return (
-    <div className="border border-[#D0D0D0] rounded-lg overflow-hidden bg-white focus-within:border-[#0038BC] focus-within:ring-2 focus-within:ring-[#0038BC]/10 transition-colors">
+    <div className="border border-[#D0D0D0] rounded-lg bg-white focus-within:border-[#0038BC] focus-within:ring-2 focus-within:ring-[#0038BC]/10 transition-colors">
       {/* Toolbar */}
       <div className="flex items-center justify-between px-3 py-2 border-b border-[#E8E8E8] bg-[#F7F8FA]">
         <div className="flex items-center gap-0.5">
@@ -104,7 +104,7 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
         {!isPreview ? (
           <textarea ref={textareaRef} value={value} onChange={handleChange} onKeyDown={handleKeyDown}
             placeholder={placeholder} rows={4}
-            className="w-full px-3 py-2.5 text-sm text-[#111111] placeholder:text-[#A0A0A0] focus:outline-none resize-y" />
+            className="w-full px-3 py-2.5 text-sm text-[#111111] placeholder:text-[#A0A0A0] focus:outline-none resize-y rounded-b-lg" />
         ) : (
           <div
             className="min-h-25 px-3 py-2.5 text-sm text-slate-600 prose prose-sm max-w-none"
@@ -118,7 +118,7 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
 
         {/* Mention dropdown */}
         {showMention && projectId && (
-          <div className="absolute bottom-full mb-1 left-2 bg-white border border-[#E8E8E8] rounded-lg shadow-lg z-50 w-56 p-2">
+          <div className="absolute bottom-full mb-1 left-2 bg-white border border-[#E8E8E8] rounded-lg shadow-lg z-[100] w-56 p-2">
             <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-2 pb-1.5 border-b border-[#E8E8E8]">
               <Sparkles className="w-3 h-3 text-[#0038BC]" />
               Mentions

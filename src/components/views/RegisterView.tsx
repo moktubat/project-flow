@@ -168,7 +168,15 @@ export function RegisterView() {
               )}
 
               <Input id="reg-name" label="Full name" placeholder="Jane Smith" value={name} onChange={(e) => setName(e.target.value)} required />
-              <Input id="reg-username" label="Username" placeholder="janesmith" value={username} onChange={(e) => setUsername(e.target.value)} required />
+              <Input
+                id="reg-username"
+                label="Username"
+                placeholder="janesmith"
+                value={username}
+                onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ""))}
+                hint="Letters, numbers, . _ - only — no spaces"
+                required
+              />
               <Input id="reg-email" label="Work email" type="email" placeholder="jane@company.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
               <Input id="reg-pass" label="Password" type="password" placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} required />
 

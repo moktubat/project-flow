@@ -468,7 +468,6 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
       .then((proj) => {
         if (!proj) return;
         setRecentAssignees(proj.recentAssignees ?? []);
-        setUsers((prev) => prev.filter((u) => proj.members?.includes(u.id)));
       });
   }, [task?.projectId]);
 
@@ -489,8 +488,14 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
     );
 
   const totalLogged = task.timeLogs.reduce((s, l) => s + l.hours, 0);
-  const getName = (id: string) => users.find((u) => u.id === id)?.name ?? id;
-  const getTeamName = (id: string) => teams.find((t) => t.id === id)?.name ?? id;
+  const getName = (id: string) => {
+    const user = users.find((u) => u.id === id);
+    return user ? user.name : (id.startsWith("usr_") ? "Unknown user" : id);
+  };
+  const getTeamName = (id: string) => {
+    const team = teams.find((t) => t.id === id);
+    return team ? team.name : id;
+  };
 
   const changeStatus = (v: any) => updateTask({ status: v }).catch((e: any) => alert(e.message));
   const changePriority = (v: any) => updateTask({ priority: v }).catch((e: any) => alert(e.message));

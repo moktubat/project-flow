@@ -166,7 +166,7 @@ export function ProjectDetailsView({ projectId }: { projectId: string }) {
     if (uRes.ok) {
       const j = await uRes.json();
       const allApproved = (j.data ?? j).filter((u: User) => u.status === "APPROVED");
-      setUsers(project ? allApproved.filter((u: User) => project.members?.includes(u.id)) : allApproved);
+      setUsers(allApproved);
     }
     if (tRes.ok) setTeams(await tRes.json());
   };
