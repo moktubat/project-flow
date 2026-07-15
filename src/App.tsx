@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import { useEffect } from "react";
 import { useUIStore } from "./store/ui-store.js";
 import { installFetchInterceptor } from "./lib/fetch-interceptor.js";
 import { useNotificationPolling } from "./hooks/useNotificationPolling.js";
