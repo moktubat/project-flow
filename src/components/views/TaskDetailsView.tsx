@@ -12,7 +12,7 @@ import { AssigneePicker } from "../AssigneePicker.js";
 import {
   ArrowLeft, Users, Clock, MessageSquare, GitMerge, AlertCircle,
   HelpCircle, CheckSquare, Plus, Trash2, CheckCircle2, Circle,
-  Pencil, Check, X, Sparkles, Send,
+  Pencil, Check, X, Sparkles, Send, ChevronDown,
 } from "lucide-react";
 import DOMPurify from "dompurify";
 import { generateWithGemini } from "@/src/lib/ai-generate.js";
@@ -400,7 +400,7 @@ function CommentItem({
 
 // ─── Main view ────────────────────────────────────────────────────────────────
 export function TaskDetailsView({ taskId }: { taskId: string }) {
-  const { task, isLoading, error, refresh: reloadTask, updateTask, logHours } = useTask(taskId);
+  const { task, isLoading, error, refresh: reloadTask, updateTask, logHours, deleteTask } = useTask(taskId);
   const { comments, refresh: reloadComments, addComment } = useComments(taskId);
   const user = useUIStore((s) => s.user);
   const navigate = useUIStore((s) => s.navigate);
@@ -503,6 +503,16 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
   const saveTitle = async (title: string) => {
     await updateTask({ title }).catch((e: any) => alert(e.message));
     reloadTask();
+  };
+
+  const handleDeleteTask = async () => {
+    if (!confirm(`Delete "${task.title}"? It will be moved to Trash and permanently removed in 15 days.`)) return;
+    try {
+      await deleteTask();
+      navigate(`projects/${task.projectId}`);
+    } catch (e: any) {
+      alert(e.message || "Failed to delete task.");
+    }
   };
 
   const saveDesc = async () => {
@@ -650,7 +660,7 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
   };
 
   const SEL =
-    "px-3 py-1.5 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC]";
+    "appearance-none px-3 py-1.5 pr-8 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC]";
 
   const subTasks: SubTask[] = (task as any).subTasks ?? [];
 
@@ -684,16 +694,29 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
           <div className="flex items-center gap-3 shrink-0">
             <div>
               <label className="block text-xs text-slate-500 mb-1">Status</label>
-              <select value={task.status} onChange={(e) => changeStatus(e.target.value)} className={SEL}>
-                {["To Do", "In Progress", "Review", "Done"].map((s) => <option key={s}>{s}</option>)}
-              </select>
+              <div className="relative">
+                <select value={task.status} onChange={(e) => changeStatus(e.target.value)} className={SEL}>
+                  {["To Do", "In Progress", "Review", "Done"].map((s) => <option key={s}>{s}</option>)}
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-[#A0A0A0] absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
+              </div>
             </div>
             <div>
               <label className="block text-xs text-slate-500 mb-1">Priority</label>
-              <select value={task.priority} onChange={(e) => changePriority(e.target.value)} className={SEL}>
-                {["Low", "Medium", "High", "Critical"].map((p) => <option key={p}>{p}</option>)}
-              </select>
+              <div className="relative">
+                <select value={task.priority} onChange={(e) => changePriority(e.target.value)} className={SEL}>
+                  {["Low", "Medium", "High", "Critical"].map((p) => <option key={p}>{p}</option>)}
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-[#A0A0A0] absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
+              </div>
             </div>
+            <button
+              onClick={handleDeleteTask}
+              className="p-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors self-end mb-0.5"
+              title="Delete task"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </div>
