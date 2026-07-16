@@ -260,6 +260,7 @@ const CommentSchema = new mongoose.Schema({
   userRole: { type: String, required: true },
   content: { type: String, required: true },
   images: { type: [String], default: [] },
+  resolved: { type: Boolean, default: false },
   createdAt: { type: String, required: true },
   editedAt: { type: String },
 }, { versionKey: false, _id: false });
@@ -788,7 +789,7 @@ export const dbStore = {
     return readDb().comments.find(c => c.id === id) || null;
   },
 
-  createComment: async (taskId: string, userId: string, content: string): Promise<Comment | null> => {
+  createComment: async (taskId: string, userId: string, content: string, images: string[] = []): Promise<Comment | null> => {
     const id = genId("cmt");
     let user: User | null = null;
 
@@ -808,6 +809,7 @@ export const dbStore = {
       userName: user.name,
       userRole: user.role,
       content,
+      images,
       createdAt: new Date().toISOString(),
     };
 
@@ -823,12 +825,12 @@ export const dbStore = {
     }
   },
 
-  updateComment: async (id: string, content: string): Promise<Comment | null> => {
+  updateComment: async (id: string, content: string, images?: string[], resolved?: boolean): Promise<Comment | null> => {
     const editedAt = new Date().toISOString();
     if (isMongoConnected) {
       const updated = await MongoComment.findOneAndUpdate(
         { _id: id } as any,
-        { $set: { content, editedAt } } as any,
+        { $set: { content, editedAt, ...(images !== undefined ? { images } : {}), ...(resolved !== undefined ? { resolved } : {}) } } as any,
         { new: true } as any
       );
       return mapMongoDoc<Comment>(updated);
@@ -838,6 +840,8 @@ export const dbStore = {
       if (!comment) return null;
       comment.content = content;
       (comment as any).editedAt = editedAt;
+      if (images !== undefined) (comment as any).images = images;
+      if (resolved !== undefined) (comment as any).resolved = resolved;
       writeDb(db);
       return comment;
     }

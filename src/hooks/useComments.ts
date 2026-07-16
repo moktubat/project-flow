@@ -19,13 +19,13 @@ export function useComments(taskId?: string) {
   });
 
   const addCommentMutation = useMutation({
-    mutationFn: async (content: string) => {
+    mutationFn: async ({ content, images }: { content: string; images?: string[] }) => {
       if (!taskId) throw new Error("Task ID required.");
       const res = await fetch("/api/comments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ taskId, content }),
+        body: JSON.stringify({ taskId, content, images: images ?? [] }),
       });
       const data = await res.json();
       if (!res.ok) {

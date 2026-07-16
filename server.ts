@@ -18,6 +18,7 @@ import {
   deleteFromCloudinary,
   deliverFormattedNotification,
   validateUpload,
+  generateUploadSignature,
 } from "./server/integrations.js";
 import cookieParser from "cookie-parser";
 
@@ -1297,16 +1298,16 @@ async function buildApp() {
   app.post("/api/comments", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
     const { taskId, content, images } = req.body;
-    if (!taskId || !content) {
-      res.status(400).json({ error: "TaskId and rich comment content are required." });
+    const safeImages = Array.isArray(images) ? images.filter((u: any) => typeof u === "string" && u) : [];
+    if (!taskId || (!content?.trim() && safeImages.length === 0)) {
+      res.status(400).json({ error: "TaskId and either comment text or at least one image are required." });
       return;
     }
-
-    const comment = await dbStore.createComment(taskId, caller.id, content, images || []);
+    const comment = await dbStore.createComment(taskId, caller.id, content || "", safeImages);
 
     const taskObj = await dbStore.getTaskById(taskId);
     if (taskObj) {
-      const strippedContent = content.replace(/<[^>]*>/g, "").substring(0, 60);
+      const strippedContent = (content || "").replace(/<[^>]*>/g, "").substring(0, 60) || "[Image attachment]";
       await dbStore.createActivity(taskObj.projectId, caller.id, caller.name, "comment_added", `Commented on task "${taskObj.title}": "${strippedContent}..."`);
 
       // ─── @mention notifications ─────────
@@ -1361,15 +1362,24 @@ async function buildApp() {
 
   app.put("/api/comments/:id", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
-    const { content, images } = req.body;
-    if (!content || typeof content !== "string") {
-      res.status(400).json({ error: "Comment content is required." });
-      return;
-    }
+    const { content, images, resolved } = req.body;
 
     const existing = await dbStore.getCommentById(req.params.id);
     if (!existing) {
       res.status(404).json({ error: "Comment not found." });
+      return;
+    }
+
+    const isResolvedOnlyUpdate = content === undefined && images === undefined && typeof resolved === "boolean";
+    if (isResolvedOnlyUpdate) {
+      const updated = await dbStore.updateComment(req.params.id, existing.content, undefined, resolved);
+      res.json(updated);
+      return;
+    }
+
+    const safeImages = Array.isArray(images) ? images.filter((u: any) => typeof u === "string" && u) : undefined;
+    if ((!content || !content.trim()) && (!safeImages || safeImages.length === 0)) {
+      res.status(400).json({ error: "Comment text or at least one image is required." });
       return;
     }
     if (existing.userId !== caller.id && !isAdminRole(caller.role)) {
@@ -1377,7 +1387,22 @@ async function buildApp() {
       return;
     }
 
-    const updated = await dbStore.updateComment(req.params.id, content, images);
+    const updated = await dbStore.updateComment(req.params.id, content || "", safeImages, typeof resolved === "boolean" ? resolved : undefined);
+    res.json(updated);
+  });
+
+  app.put("/api/comments/:id/resolved", authenticateUser, async (req, res) => {
+    const { resolved } = req.body;
+    if (typeof resolved !== "boolean") {
+      res.status(400).json({ error: "A boolean 'resolved' value is required." });
+      return;
+    }
+    const existing = await dbStore.getCommentById(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: "Comment not found." });
+      return;
+    }
+    const updated = await dbStore.updateComment(req.params.id, existing.content, undefined, resolved);
     res.json(updated);
   });
 
@@ -1583,6 +1608,15 @@ async function buildApp() {
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed uploading file image." });
     }
+  });
+
+  app.post("/api/cloudinary/sign", authenticateUser, async (req, res) => {
+    const sig = generateUploadSignature(CLOUDINARY_FOLDER);
+    if (!sig) {
+      res.status(503).json({ error: "Cloudinary is not configured on this server." });
+      return;
+    }
+    res.json({ ...sig, folder: CLOUDINARY_FOLDER });
   });
 
   app.post("/api/cloudinary/delete", authenticateUser, async (req, res) => {

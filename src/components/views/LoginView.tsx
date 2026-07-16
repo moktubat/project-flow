@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { Input } from "../ui/Input.js";
 import { Button } from "../ui/Button.js";
-import { Briefcase, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Briefcase } from "lucide-react";
+import { Alert } from "../ui/Alert.js";
 
 export function LoginView() {
   const [usernameOrEmail, setUsernameOrEmail] = useState("");
@@ -51,24 +52,14 @@ export function LoginView() {
             <Briefcase className="w-6 h-6 text-white" />
           </div>
           <h1 className="text-2xl font-bold text-[#111111]">ProjectFlow</h1>
-          <p className="text-sm text-[#737373] mt-1">Sign in to your workspace</p>
+          <p className="text-sm text-slate-500 mt-1">Sign in to your workspace</p>
         </div>
 
         {/* Card */}
         <div className="bg-white rounded-2xl border border-[#E8E8E8] shadow-sm p-6">
           <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <div className="flex items-start gap-2.5 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-            {success && (
-              <div className="flex items-center gap-2.5 p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-700" role="status">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{success}</span>
-              </div>
-            )}
+            <Alert type="error" message={error} />
+            <Alert type="success" message={success} />
 
             <Input
               id="login-id"
@@ -99,7 +90,7 @@ export function LoginView() {
                 Forgot password?
               </button>
             </div>
-            
+
             <Button
               type="submit"
               variant="primary"
@@ -111,7 +102,7 @@ export function LoginView() {
           </form>
 
           <div className="mt-4 text-center text-sm">
-            <span className="text-[#737373]">Don't have an account? </span>
+            <span className="text-slate-500">Don't have an account? </span>
             <button
               type="button"
               onClick={() => navigate("register")}

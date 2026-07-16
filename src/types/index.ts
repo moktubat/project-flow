@@ -131,6 +131,7 @@ export interface Comment {
   userRole: string;
   content: string;
   images?: string[];
+  resolved?: boolean;
   createdAt: string;
   editedAt?: string;
 }

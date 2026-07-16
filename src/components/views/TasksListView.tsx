@@ -9,6 +9,9 @@ import { Input } from "../ui/Input.js";
 import { MarkdownEditor } from "../editor/MarkdownEditor.js";
 import { CheckSquare, Calendar, Clock, Filter, Plus, AlertCircle } from "lucide-react";
 import { CATEGORY_STYLES, PRIORITY_STYLES } from "@/src/lib/badge-styles.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
+import { EmptyState } from "../ui/EmptyState.js";
 
 export function TasksListView() {
   usePageTitle("My Tasks", "View and manage all your tasks across every project in ProjectFlow.");
@@ -94,7 +97,7 @@ export function TasksListView() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white rounded-xl border border-[#E8E8E8] px-5 py-4">
         <div>
           <h2 className="text-base font-semibold text-[#111111]">Tasks</h2>
-          <p className="text-sm text-[#737373] mt-0.5">All tasks across your projects</p>
+          <p className="text-sm text-slate-500 mt-0.5">All tasks across your projects</p>
         </div>
         <Button onClick={() => setIsPanelOpen(true)} variant="primary">
           <Plus className="w-4 h-4" /> New task
@@ -103,7 +106,7 @@ export function TasksListView() {
 
       {/* Filters */}
       <div className="bg-white rounded-xl border border-[#E8E8E8] px-5 py-3.5 flex flex-wrap items-center gap-4">
-        <span className="flex items-center gap-1.5 text-sm text-[#737373] font-medium">
+        <span className="flex items-center gap-1.5 text-sm text-slate-500 font-medium">
           <Filter className="w-4 h-4" /> Filter
         </span>
         <div className="flex flex-wrap gap-3">
@@ -113,26 +116,22 @@ export function TasksListView() {
             { label: "Category", id: "f-category", val: filterCategory, set: setFilterCategory, opts: ["All", "Development", "Design", "QA", "Management", "Billing", "Others"] },
           ].map(({ label, id, val, set, opts }) => (
             <div key={id} className="flex items-center gap-2">
-              <label htmlFor={id} className="text-xs text-[#737373]">{label}</label>
+              <label htmlFor={id} className="text-xs text-slate-500">{label}</label>
               <select id={id} value={val} onChange={(e) => set(e.target.value)} className={selectCls}>
                 {opts.map((o) => <option key={o}>{o}</option>)}
               </select>
             </div>
           ))}
         </div>
-        <span className="ml-auto text-sm text-[#737373]">
+        <span className="ml-auto text-sm text-slate-500">
           {filtered.length} result{filtered.length !== 1 ? "s" : ""}
         </span>
       </div>
 
       {isLoading ? (
-        <div className="flex justify-center py-24">
-          <div className="w-8 h-8 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
-        </div>
+        <Spinner size="lg" className="py-24" />
       ) : error ? (
-        <div className="flex items-center gap-2.5 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
-          <AlertCircle className="w-4 h-4 shrink-0" /> {error}
-        </div>
+        <Alert type="error" message={error} />
       ) : (
         <div className="bg-white border border-[#E8E8E8] rounded-xl divide-y divide-[#F4F4F4] overflow-hidden">
           {filtered.map((t) => {
@@ -145,7 +144,7 @@ export function TasksListView() {
               >
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs text-[#737373] bg-[#F4F4F4] px-2 py-0.5 rounded">
+                    <span className="text-xs text-slate-500 bg-[#F4F4F4] px-2 py-0.5 rounded">
                       {t.category}
                     </span>
                     {t.projectName && (
@@ -163,10 +162,10 @@ export function TasksListView() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className={`text-xs px-2 py-0.5 rounded-md ${PRIORITY_STYLES[t.priority] || "bg-[#F4F4F4] text-[#737373]"}`}>
+                  <span className={`text-xs px-2 py-0.5 rounded-md ${PRIORITY_STYLES[t.priority] || "bg-[#F4F4F4] text-slate-500"}`}>
                     {t.priority}
                   </span>
-                  <span className={`text-xs px-2 py-0.5 rounded-md ${CATEGORY_STYLES[t.category] || "bg-[#F4F4F4] text-[#737373]"}`}>
+                  <span className={`text-xs px-2 py-0.5 rounded-md ${CATEGORY_STYLES[t.category] || "bg-[#F4F4F4] text-slate-500"}`}>
                     {t.category}
                   </span>
                 </div>
@@ -174,11 +173,7 @@ export function TasksListView() {
             );
           })}
           {filtered.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-20 text-center">
-              <CheckSquare className="w-10 h-10 text-[#D0D0D0] mb-3" />
-              <p className="font-medium text-[#525252]">No tasks found</p>
-              <p className="text-sm text-[#A0A0A0] mt-1">Try adjusting your filters or create a new task.</p>
-            </div>
+            <EmptyState icon={CheckSquare} title="No tasks found" subtitle="Try adjusting your filters or create a new task." className="py-20" />
           )}
         </div>
       )}
@@ -196,11 +191,7 @@ export function TasksListView() {
         size="md"
       >
         <form onSubmit={handleCreate} className="space-y-4">
-          {createTaskError && (
-            <div className="flex items-start gap-2.5 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" /> {createTaskError}
-            </div>
-          )}
+          <Alert type="error" message={createTaskError} />
 
           {/* Project selector — first so the subtitle updates */}
           <div>

@@ -4,6 +4,8 @@ import { Button } from "../ui/Button.js";
 import { Bell, Briefcase, BookmarkCheck, Calendar } from "lucide-react";
 import { Pagination } from "../ui/Pagination.js";
 import { apiFetch } from "@/src/lib/api.js";
+import { formatDateTime } from "@/src/lib/date.js";
+import { EmptyState } from "../ui/EmptyState.js";
 
 export function NotificationsView() {
   const notifications = useUIStore((s) => s.notifications);
@@ -82,7 +84,7 @@ export function NotificationsView() {
               </p>
               <p className="text-xs text-[#A0A0A0] mt-1 flex items-center gap-1">
                 <Calendar className="w-3 h-3" />
-                {n.createdAt?.replace("T", " ").substring(0, 16)}
+                {formatDateTime(n.createdAt)}
               </p>
             </div>
 
@@ -104,11 +106,7 @@ export function NotificationsView() {
         ))}
 
         {notifications.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <Bell className="w-10 h-10 text-[#D0D0D0] mb-3" />
-            <p className="font-medium text-slate-600">No notifications</p>
-            <p className="text-sm text-[#A0A0A0] mt-1">You'll be notified here when things happen.</p>
-          </div>
+          <EmptyState icon={Bell} title="No notifications" subtitle="You'll be notified here when things happen." className="py-20" />
         )}
       </div>
       <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />

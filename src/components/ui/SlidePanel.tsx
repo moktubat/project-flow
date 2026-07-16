@@ -1,8 +1,3 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import React, { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 
@@ -62,7 +57,6 @@ export function SlidePanel({
 
     return (
         <>
-            {/* Backdrop */}
             <div
                 className={`fixed inset-0 z-40 bg-black/40 backdrop-blur-sm transition-opacity duration-300 ${isOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}
                 style={{ height: "100dvh" }}
@@ -70,7 +64,6 @@ export function SlidePanel({
                 onClick={onClose}
             />
 
-            {/* Panel — inset-y-0 ensures it truly fills top-to-bottom */}
             <div
                 ref={panelRef}
                 role="dialog"
@@ -90,19 +83,18 @@ export function SlidePanel({
                     <div className="min-w-0 pr-3">
                         <h2 className="text-base font-semibold text-[#111111] truncate">{title}</h2>
                         {description && (
-                            <p className="text-sm text-[#737373] mt-0.5">{description}</p>
+                            <p className="text-sm text-slate-500 mt-0.5">{description}</p>
                         )}
                     </div>
                     <button
                         onClick={onClose}
-                        className="p-1.5 text-[#737373] hover:text-[#111111] hover:bg-[#F4F4F4] rounded-lg transition-colors shrink-0"
+                        className="p-1.5 text-slate-500 hover:text-[#111111] hover:bg-[#F4F4F4] rounded-lg transition-colors shrink-0"
                         aria-label="Close panel"
                     >
                         <X className="w-4 h-4" />
                     </button>
                 </div>
 
-                {/* Scrollable body — flex-1 + overflow-y-auto fills remaining height */}
                 <div className="flex-1 overflow-y-auto p-5 space-y-4">
                     {children}
                 </div>

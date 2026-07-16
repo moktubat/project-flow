@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { Input } from "../ui/Input.js";
 import { Button } from "../ui/Button.js";
-import { Briefcase, AlertCircle, CheckCircle2, ArrowLeft, Info } from "lucide-react";
+import { Briefcase, CheckCircle2, ArrowLeft, Info } from "lucide-react";
+import { Alert } from "../ui/Alert.js";
 
 export function RegisterView() {
   const [name, setName] = useState("");
@@ -94,7 +95,7 @@ export function RegisterView() {
         {/* Back link */}
         <button
           onClick={() => navigate("login")}
-          className="flex items-center gap-1.5 text-sm text-[#737373] hover:text-[#111111] mb-6 transition-colors"
+          className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-[#111111] mb-6 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
           Back to sign in
@@ -108,7 +109,7 @@ export function RegisterView() {
           <h1 className="text-2xl font-bold text-[#111111]">
             {isInvitation ? "Accept invitation" : "Request access"}
           </h1>
-          <p className="text-sm text-[#737373] mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             {isInvitation ? "Your account will be activated automatically" : "An admin will review your request"}
           </p>
         </div>
@@ -123,7 +124,7 @@ export function RegisterView() {
                 <p className="font-semibold text-[#111111]">
                   {isInvitation ? "Account activated!" : "Request submitted!"}
                 </p>
-                <p className="text-sm text-[#737373] mt-1">{success}</p>
+                <p className="text-sm text-slate-500 mt-1">{success}</p>
               </div>
               <Button variant="primary" className="w-full justify-center" onClick={() => navigate("login")}>
                 Go to sign in
@@ -131,29 +132,19 @@ export function RegisterView() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <div className="flex items-start gap-2.5 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{error}</span>
-                </div>
-              )}
+              <Alert type="error" message={error} />
 
               {isInviteValidating && (
-                <div className="flex items-center gap-2 p-3 bg-[#F4F4F4] rounded-lg text-sm text-[#737373]">
+                <div className="flex items-center gap-2 p-3 bg-[#F4F4F4] rounded-lg text-sm text-slate-500">
                   <div className="w-3.5 h-3.5 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin shrink-0" />
                   Verifying invitation…
                 </div>
               )}
 
-              {inviteError && (
-                <div className="flex items-start gap-2.5 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{inviteError}</span>
-                </div>
-              )}
+              <Alert type="error" message={inviteError} />
 
               {isInvitation && !inviteError && !isInviteValidating && (
-                <div className="flex items-start gap-2.5 p-3 bg-[#e8edfb] border border-[#0038BC]/20 rounded-lg text-sm text-[#0038BC]">
+                <div className="flex items-start gap-2.5 p-3 bg-primary-light border border-[#0038BC]/20 rounded-lg text-sm text-[#0038BC]">
                   <Info className="w-4 h-4 shrink-0 mt-0.5" />
                   <div>
                     Joining with invitation.
@@ -184,7 +175,7 @@ export function RegisterView() {
                 {isInvitation ? "Activate account" : "Submit request"}
               </Button>
 
-              <p className="text-center text-sm text-[#737373]">
+              <p className="text-center text-sm text-slate-500">
                 Already have an account?{" "}
                 <button type="button" onClick={() => navigate("login")} className="text-[#0038BC] font-medium hover:underline">
                   Sign in

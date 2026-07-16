@@ -3,6 +3,9 @@ import { useUIStore } from "../../store/ui-store.js";
 import { Button } from "../ui/Button.js";
 import { Trash2, RotateCcw, Trash, AlertCircle, FileText, CheckSquare, Info } from "lucide-react";
 import { apiFetch } from "@/src/lib/api.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
+import { EmptyState } from "../ui/EmptyState.js";
 
 interface TrashedProject { id: string; name: string; startDate: string; endDate: string; deletedAt?: string; }
 interface TrashedTask { id: string; title: string; projectName?: string; category: string; deletedAt?: string; }
@@ -64,16 +67,9 @@ export default function TrashBinView() {
         </div>
       </div>
 
-      <div className="flex items-start gap-2.5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800">
-        <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
-        <p>Deleting a project permanently also removes all its tasks, comments, and attached files from storage.</p>
-      </div>
+      <Alert type="info" message="Deleting a project permanently also removes all its tasks, comments, and attached files from storage." />
 
-      {feedback && (
-        <div className={`flex items-center gap-2 p-3 rounded-xl text-sm border ${feedback.ok ? "bg-green-50 text-green-700 border-green-200" : "bg-red-50 text-red-700 border-red-200"}`}>
-          <AlertCircle className="w-4 h-4 shrink-0" />{feedback.msg}
-        </div>
-      )}
+      <Alert type={feedback?.ok ? "success" : "error"} message={feedback?.msg ?? null} />
 
       <div className="flex gap-1 bg-[#F4F4F4] p-1 rounded-xl w-fit">
         {(["all", "projects", "tasks"] as const).map((t) => (
@@ -85,9 +81,7 @@ export default function TrashBinView() {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-16">
-          <div className="w-7 h-7 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
-        </div>
+        <Spinner size="md" className="py-16" />
       ) : (
         <div className="space-y-4">
           {tab !== "tasks" && projects.length > 0 && (
@@ -162,11 +156,12 @@ export default function TrashBinView() {
           {((tab === "all" && projects.length === 0 && tasks.length === 0) ||
             (tab === "projects" && projects.length === 0) ||
             (tab === "tasks" && tasks.length === 0)) && (
-              <div className="flex flex-col items-center justify-center py-16 border-2 border-dashed border-[#E8E8E8] rounded-xl">
-                <Trash2 className="w-8 h-8 text-[#D0D0D0] mb-2" />
-                <p className="text-sm text-slate-600">Trash is empty</p>
-                <p className="text-xs text-[#A0A0A0] mt-1">Nothing here waiting to be deleted.</p>
-              </div>
+              <EmptyState
+                icon={Trash2}
+                title="Trash is empty"
+                subtitle="Nothing here waiting to be deleted."
+                className="py-16 border-2 border-dashed border-[#E8E8E8] rounded-xl"
+              />
             )}
         </div>
       )}

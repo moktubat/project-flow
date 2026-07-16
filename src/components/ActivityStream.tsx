@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Activity } from "../types/index.js";
 import { PlusCircle, RefreshCw, CheckSquare, GitCommit, Trash2, MessageSquare, Paperclip, ArrowRight } from "lucide-react";
 import { apiFetch } from "../lib/api.js";
+import { Spinner } from "./ui/Spinner.js";
+import { EmptyState } from "./ui/EmptyState.js";
 
 const ACTION_META: Record<string, { icon: React.ElementType; color: string }> = {
   project_created: { icon: PlusCircle, color: "text-green-600 bg-green-50" },
@@ -53,17 +55,16 @@ export function ActivityStream({ projectId }: { projectId: string }) {
       </div>
 
       {isLoading ? (
-        <div className="flex justify-center py-10">
-          <div className="w-6 h-6 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
-        </div>
+        <Spinner size="sm" className="py-10" />
       ) : error ? (
         <p className="text-sm text-red-600 py-4">{error}</p>
       ) : activities.length === 0 ? (
-        <div className="py-10 text-center border-2 border-dashed border-[#E8E8E8] rounded-xl">
-          <GitCommit className="w-7 h-7 text-[#D0D0D0] mx-auto mb-2" />
-          <p className="text-sm text-slate-600 font-medium">No activity yet</p>
-          <p className="text-xs text-slate-500 mt-0.5">Actions will appear here as work progresses.</p>
-        </div>
+        <EmptyState
+          icon={GitCommit}
+          title="No activity yet"
+          subtitle="Actions will appear here as work progresses."
+          className="py-10 border-2 border-dashed border-[#E8E8E8] rounded-xl"
+        />
       ) : (
         <div className="flow-root max-h-80 overflow-y-auto">
           <ul className="-mb-6">

@@ -5,6 +5,10 @@ import { User, Role, UserStatus } from "../../types/index.js";
 import { ShieldCheck, Sparkles, AlertCircle, Link, Copy, Check, Trash2, Clock } from "lucide-react";
 import { Pagination } from "../ui/Pagination.js";
 import { apiFetch } from "@/src/lib/api.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
+import { Select } from "../ui/Select.js";
+import { EmptyState } from "../ui/EmptyState.js";
 
 const STATUS_STYLES: Record<string, string> = {
   APPROVED: "bg-green-50 text-green-700 border border-green-200",
@@ -139,11 +143,9 @@ export function UsersApprovalView() {
       {tab === "directory" && (
         <>
           {loading ? (
-            <div className="flex justify-center py-20"><div className="w-7 h-7 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" /></div>
+            <Spinner size="md" className="py-20" />
           ) : err ? (
-            <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{err}
-            </div>
+            <Alert type="error" message={err} />
           ) : (
             <div className="bg-white border border-[#E8E8E8] rounded-xl overflow-hidden">
               <div className="overflow-x-auto">
@@ -178,17 +180,17 @@ export function UsersApprovalView() {
                         </td>
                         <td className="px-4 py-3">
                           {canAdmin && u.id !== self?.id ? (
-                            <select value={u.role} onChange={(e) => updateRole(u.id, e.target.value as Role)} className={SEL}>
+                            <Select value={u.role} onChange={(e) => updateRole(u.id, e.target.value as Role)} className="px-2 py-1 text-xs">
                               {Object.values(Role).map((r) => <option key={r} value={r}>{r}</option>)}
-                            </select>
+                            </Select>
                           ) : <span className="text-xs text-slate-500">{u.role}</span>}
                         </td>
                         <td className="px-4 py-3">
                           {canAdmin ? (
-                            <select value={u.teamId ?? "none"} onChange={(e) => updateTeam(u.id, e.target.value)} className={SEL}>
+                            <Select value={u.teamId ?? "none"} onChange={(e) => updateTeam(u.id, e.target.value)} className="px-2 py-1 text-xs">
                               <option value="none">No team</option>
                               {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                            </select>
+                            </Select>
                           ) : <span className="text-xs text-slate-500">{teams.find((t) => t.id === u.teamId)?.name ?? "—"}</span>}
                         </td>
                         <td className="px-4 py-3">
@@ -244,33 +246,29 @@ export function UsersApprovalView() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs text-slate-500 mb-1">Role</label>
-                  <select value={invRole} onChange={(e) => setInvRole(e.target.value as Role)}
-                    className="w-full px-3 py-2 border border-[#D0D0D0] rounded-lg text-sm bg-white focus:outline-none focus:border-[#0038BC]">
+                  <Select value={invRole} onChange={(e) => setInvRole(e.target.value as Role)}>
                     {Object.values(Role).map((r) => <option key={r} value={r}>{r}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block text-xs text-slate-500 mb-1">Team</label>
-                  <select value={invTeam} onChange={(e) => setInvTeam(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#D0D0D0] rounded-lg text-sm bg-white focus:outline-none focus:border-[#0038BC]">
+                  <Select value={invTeam} onChange={(e) => setInvTeam(e.target.value)}>
                     <option value="">No team</option>
                     {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block text-xs text-slate-500 mb-1">Uses</label>
-                  <select value={invLimit} onChange={(e) => setInvLimit(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-[#D0D0D0] rounded-lg text-sm bg-white focus:outline-none focus:border-[#0038BC]">
+                  <Select value={invLimit} onChange={(e) => setInvLimit(Number(e.target.value))}>
                     <option value={1}>1 use</option><option value={5}>5 uses</option>
                     <option value={10}>10 uses</option><option value={0}>Unlimited</option>
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block text-xs text-slate-500 mb-1">Plan</label>
-                  <select value={invPlan} onChange={(e) => setInvPlan(e.target.value as any)}
-                    className="w-full px-3 py-2 border border-[#D0D0D0] rounded-lg text-sm bg-white focus:outline-none focus:border-[#0038BC]">
+                  <Select value={invPlan} onChange={(e) => setInvPlan(e.target.value as any)}>
                     <option>Free</option><option>Paid</option><option>Enterprise</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
               <div>
@@ -292,11 +290,9 @@ export function UsersApprovalView() {
               <span className="text-xs text-slate-500">{invites.length} total</span>
             </div>
             {invLoading ? (
-              <div className="flex justify-center py-8"><div className="w-6 h-6 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" /></div>
+              <Spinner size="sm" className="py-8" />
             ) : invites.length === 0 ? (
-              <div className="py-10 text-center">
-                <p className="text-sm text-[#A0A0A0]">No invitations yet.</p>
-              </div>
+              <EmptyState icon={Link} title="No invitations yet" className="py-10" />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">

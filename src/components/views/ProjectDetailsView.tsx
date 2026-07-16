@@ -25,6 +25,9 @@ import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
 import { generateWithGemini } from "@/src/lib/ai-generate.js";
 import { apiFetch } from "@/src/lib/api.js";
 import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
+import { EmptyState } from "../ui/EmptyState.js";
 
 const SEL = "w-full px-3 py-2 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC] focus:ring-2 focus:ring-[#0038BC]/10";
 
@@ -182,9 +185,7 @@ export function ProjectDetailsView({ projectId }: { projectId: string }) {
   }, [updateTaskStatus, refreshSilent]);
 
   if (projLoading) return (
-    <div className="flex justify-center py-24">
-      <div className="w-7 h-7 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
-    </div>
+    <Spinner size="md" className="py-24" />
   );
 
   if (projError || !project) return (
@@ -610,10 +611,7 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
                 </div>
               </div>
             )) : (
-              <div className="py-8 text-center">
-                <Paperclip className="w-6 h-6 text-[#D0D0D0] mx-auto mb-1.5" />
-                <p className="text-xs text-[#A0A0A0]">No files yet</p>
-              </div>
+              <EmptyState icon={Paperclip} title="No files yet" className="py-8" />
             )}
           </div>
         </div>
@@ -666,11 +664,7 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
       {/* New task panel */}
       <SlidePanel isOpen={isTaskPanel} onClose={() => setTaskPanel(false)} title="New task" description={`Project: ${project.name}`} size="lg">
         <form onSubmit={handleCreateTask} className="space-y-4">
-          {tErr && (
-            <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{tErr}
-            </div>
-          )}
+          <Alert type="error" message={tErr} />
           <Input label="Task title" value={tTitle} onChange={(e) => setTTitle(e.target.value)} placeholder="e.g. Implement auth" required />
           <div className="grid grid-cols-2 gap-3">
             <Input label="Est. hours" type="number" value={tEst} onChange={(e) => setTEst(e.target.value)} placeholder="4" />
@@ -732,11 +726,7 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
       {/* Add file panel */}
       <SlidePanel isOpen={isFilePanel} onClose={() => setFilePanel(false)} title="Add file" description="Attach a document or link to this project." size="md">
         <form onSubmit={handleFileSubmit} className="space-y-4">
-          {fErr && (
-            <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{fErr}
-            </div>
-          )}
+          <Alert type="error" message={fErr} />
           <div
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) uploadToCloudinary(f); }}

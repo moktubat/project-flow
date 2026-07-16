@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { TASK_STATUS_STYLES } from "@/src/lib/badge-styles.js";
 import { apiFetch } from "@/src/lib/api.js";
+import { Spinner } from "../ui/Spinner.js";
+import { EmptyState } from "../ui/EmptyState.js";
 
 function StatCard({
   label, value, sub, icon: Icon, accent = false,
@@ -87,11 +89,9 @@ export function DashboardView() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-32">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm text-slate-500">Loading dashboard…</p>
-        </div>
+      <div className="flex flex-col items-center justify-center py-32 gap-3">
+        <Spinner size="lg" className="py-0 w-auto" />
+        <p className="text-sm text-slate-500">Loading dashboard…</p>
       </div>
     );
   }
@@ -154,11 +154,7 @@ export function DashboardView() {
                 </div>
               </button>
             )) : (
-              <div className="flex flex-col items-center justify-center py-12 text-center">
-                <CheckSquare className="w-8 h-8 text-[#D0D0D0] mb-2" aria-hidden="true" />
-                <p className="text-sm font-medium text-slate-600">All clear!</p>
-                <p className="text-xs text-[#A0A0A0] mt-0.5">No tasks assigned to you right now.</p>
-              </div>
+              <EmptyState icon={CheckSquare} title="All clear!" subtitle="No tasks assigned to you right now." className="py-12" />
             )}
           </div>
         </div>
@@ -185,10 +181,7 @@ export function DashboardView() {
                 </div>
               </button>
             )) : (
-              <div className="flex flex-col items-center justify-center py-12 text-center">
-                <Calendar className="w-8 h-8 text-[#D0D0D0] mb-2" aria-hidden="true" />
-                <p className="text-sm font-medium text-slate-600">No deadlines this week</p>
-              </div>
+              <EmptyState icon={Calendar} title="No deadlines this week" className="py-12" />
             )}
           </div>
         </div>
@@ -250,18 +243,11 @@ export function DashboardView() {
                   </Button>
                 </div>
               )) : (
-                <div className="flex flex-col items-center justify-center py-12 text-center">
-                  <Users className="w-8 h-8 text-[#D0D0D0] mb-2" aria-hidden="true" />
-                  <p className="text-sm font-medium text-slate-600">No pending requests</p>
-                </div>
+                <EmptyState icon={Users} title="No pending requests" className="py-12" />
               )}
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center py-12 text-center px-5">
-              <Users className="w-8 h-8 text-[#D0D0D0] mb-2" aria-hidden="true" />
-              <p className="text-sm font-medium text-slate-600">Access restricted</p>
-              <p className="text-xs text-[#A0A0A0] mt-1">Only admins and project managers can approve accounts.</p>
-            </div>
+            <EmptyState icon={Users} title="Access restricted" subtitle="Only admins and project managers can approve accounts." className="py-12 px-5" />
           )}
         </div>
       </div>

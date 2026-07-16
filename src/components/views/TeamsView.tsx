@@ -5,8 +5,12 @@ import { Button } from "../ui/Button.js";
 import { Input } from "../ui/Input.js";
 import { SlidePanel } from "../ui/SlidePanel.js";
 import { Team, User, Role } from "../../types/index.js";
-import { Users, Plus, Trash2, AlertCircle, UsersRound, Pencil } from "lucide-react";
+import { Users, Plus, Trash2, UsersRound, Pencil } from "lucide-react";
 import { apiFetch } from "@/src/lib/api.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
+import { EmptyState } from "../ui/EmptyState.js";
+import { Select } from "../ui/Select.js";
 
 export function TeamsView() {
   usePageTitle("Teams", "Manage your workspace teams and assign members to squads in ProjectFlow.");
@@ -155,8 +159,6 @@ export function TeamsView() {
     finally { setMemberBusy(null); }
   };
 
-  const SEL = "w-full px-3 py-2 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#0038BC]/10 focus:border-[#0038BC]";
-
   const teamMembers = editingTeam ? users.filter((u) => u.teamId === editingTeam.id) : [];
   const nonMembers = editingTeam ? users.filter((u) => u.status === "APPROVED" && u.teamId !== editingTeam.id) : [];
 
@@ -175,9 +177,7 @@ export function TeamsView() {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-20">
-          <div className="w-7 h-7 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
-        </div>
+        <Spinner size="md" className="py-20" />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {teams.map((t) => (
@@ -214,11 +214,12 @@ export function TeamsView() {
             </div>
           ))}
           {teams.length === 0 && (
-            <div className="col-span-full flex flex-col items-center justify-center py-16 border-2 border-dashed border-[#E8E8E8] rounded-xl">
-              <UsersRound className="w-8 h-8 text-[#D0D0D0] mb-2" />
-              <p className="text-sm text-slate-600">No teams yet</p>
-              <p className="text-xs text-[#A0A0A0] mt-1">Create a team to organize your members.</p>
-            </div>
+            <EmptyState
+              icon={UsersRound}
+              title="No teams yet"
+              subtitle="Create a team to organize your members."
+              className="col-span-full py-16 border-2 border-dashed border-[#E8E8E8] rounded-xl"
+            />
           )}
         </div>
       )}
@@ -232,11 +233,7 @@ export function TeamsView() {
         size="sm"
       >
         <form onSubmit={handleCreate} className="space-y-4">
-          {err && (
-            <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{err}
-            </div>
-          )}
+          <Alert type="error" message={err} />
           <Input label="Team name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Frontend team" required />
           <div>
             <label className="block text-xs text-slate-500 mb-1">Description</label>
@@ -245,12 +242,12 @@ export function TeamsView() {
           </div>
           <div>
             <label className="block text-xs text-slate-500 mb-1">Team lead *</label>
-            <select value={leadId} onChange={(e) => setLeadId(e.target.value)} required className={SEL}>
+            <Select value={leadId} onChange={(e) => setLeadId(e.target.value)} required>
               <option value="">Select a lead…</option>
               {users.filter((u) => u.status === "APPROVED").map((u) => (
                 <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-[#E8E8E8]">
             <Button type="button" variant="outline" onClick={() => { setIsPanelOpen(false); resetForm(); }}>Cancel</Button>
@@ -269,11 +266,7 @@ export function TeamsView() {
       >
         {editingTeam && (
           <div className="space-y-5">
-            {editErr && (
-              <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{editErr}
-              </div>
-            )}
+            <Alert type="error" message={editErr} />
 
             <form onSubmit={handleUpdateTeam} className="space-y-4">
               <Input label="Team name" value={editName} onChange={(e) => setEditName(e.target.value)} required />
@@ -284,11 +277,12 @@ export function TeamsView() {
               </div>
               <div>
                 <label className="block text-xs text-slate-500 mb-1">Team lead *</label>
-                <select value={editLeadId} onChange={(e) => setEditLeadId(e.target.value)} required className={SEL}>
+                <Select value={editLeadId} onChange={(e) => setEditLeadId(e.target.value)} required>
+                  <option value="">Select a lead…</option>
                   {users.filter((u) => u.status === "APPROVED").map((u) => (
                     <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="flex justify-end gap-2">
                 <Button type="submit" variant="primary" isLoading={editBusy}>Save changes</Button>
@@ -327,12 +321,11 @@ export function TeamsView() {
             <div>
               <p className="text-sm font-medium text-[#111111] mb-2">Add member</p>
               <div className="flex gap-2">
-                <select value={addMemberId} onChange={(e) => setAddMemberId(e.target.value)} className={SEL}>
-                  <option value="">Select a user…</option>
+                <Select value={addMemberId} onChange={(e) => setAddMemberId(e.target.value)} className="flex-1">                  <option value="">Select a user…</option>
                   {nonMembers.map((u) => (
                     <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>
                   ))}
-                </select>
+                </Select>
                 <Button
                   type="button"
                   variant="outline"

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { ImageIcon, X, Upload, Download } from "lucide-react";
 import { uploadFileToCloudinary } from "../lib/cloudinary-upload.js";
+import { cloudinaryThumb } from "../lib/cloudinary-thumb.js";
 
 const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -9,9 +10,10 @@ interface ImageAttachmentsProps {
     onChange: (next: string[]) => Promise<void> | void;
     label?: string;
     compact?: boolean;
+    hideTrigger?: boolean;
 }
 
-export function ImageAttachments({ images, onChange, label = "Images", compact = false }: ImageAttachmentsProps) {
+export function ImageAttachments({ images, onChange, label = "Images", compact = false, hideTrigger = false }: ImageAttachmentsProps) {
     const inputRef = useRef<HTMLInputElement>(null);
     const [uploading, setUploading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -56,22 +58,26 @@ export function ImageAttachments({ images, onChange, label = "Images", compact =
                         {images.length > 0 && <span className="text-[#A0A0A0] font-normal">({images.length})</span>}
                     </p>
                 )}
-                <button
-                    type="button"
-                    onClick={() => inputRef.current?.click()}
-                    disabled={uploading}
-                    className="flex items-center gap-1 text-xs text-[#0038BC] hover:underline font-medium disabled:opacity-50"
-                >
-                    <Upload className="w-3 h-3" /> {uploading ? "Uploading…" : compact ? "Add image" : "Add images"}
-                </button>
-                <input
-                    ref={inputRef}
-                    type="file"
-                    accept={ACCEPTED_TYPES.join(",")}
-                    multiple
-                    className="hidden"
-                    onChange={(e) => handleFiles(e.target.files)}
-                />
+                {!hideTrigger && (
+                    <button
+                        type="button"
+                        onClick={() => inputRef.current?.click()}
+                        disabled={uploading}
+                        className="flex items-center gap-1 text-xs text-[#0038BC] hover:underline font-medium disabled:opacity-50"
+                    >
+                        <Upload className="w-3 h-3" /> {uploading ? "Uploading…" : compact ? "Add image" : "Add images"}
+                    </button>
+                )}
+                {!hideTrigger && (
+                    <input
+                        ref={inputRef}
+                        type="file"
+                        accept={ACCEPTED_TYPES.join(",")}
+                        multiple
+                        className="hidden"
+                        onChange={(e) => handleFiles(e.target.files)}
+                    />
+                )}
             </div>
             {error && <p className="text-xs text-red-600">{error}</p>}
             {images.length > 0 && (
@@ -79,8 +85,9 @@ export function ImageAttachments({ images, onChange, label = "Images", compact =
                     {images.map((url) => (
                         <div key={url} className="relative group aspect-square rounded-lg overflow-hidden border border-[#E8E8E8] bg-[#F7F8FA]">
                             <img
-                                src={url}
+                                src={cloudinaryThumb(url, 150)}
                                 alt=""
+                                loading="lazy"
                                 className="w-full h-full object-cover cursor-pointer hover:opacity-90 transition-opacity"
                                 onClick={() => setPreviewUrl(url)}
                             />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useTask } from "../../hooks/useTask.js";
 import { useComments } from "../../hooks/useComments.js";
 import { useUIStore } from "../../store/ui-store.js";
@@ -12,13 +12,15 @@ import { AssigneePicker } from "../AssigneePicker.js";
 import {
   ArrowLeft, Users, Clock, MessageSquare, GitMerge, AlertCircle,
   HelpCircle, CheckSquare, Plus, Trash2, CheckCircle2, Circle,
-  Pencil, Check, X, Sparkles, Send, ChevronDown,
+  Pencil, Check, X, Sparkles, Send, ChevronDown, Image as ImageIcon,
 } from "lucide-react";
 import DOMPurify from "dompurify";
 import { generateWithGemini } from "@/src/lib/ai-generate.js";
 import { apiFetch } from "@/src/lib/api.js";
 import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
 import { ImageAttachments } from "../ImageAttachments.js";
+import { formatDateTime } from "@/src/lib/date.js";
+import { Spinner } from "../ui/Spinner.js";
 
 // ─── Inline-editable title ────────────────────────────────────────────────────
 function EditableTitle({
@@ -323,33 +325,60 @@ function SubTaskList({
   );
 }
 
-// ─── Comment item (editable) ──────────────────────────────────────────────────
-// ─── Comment item (editable) ──────────────────────────────────────────────────
+// ─── Comment item (editable) ────────
 function CommentItem({
   comment,
   currentUserId,
+  isAdmin,
   onEdit,
+  onDelete,
+  onToggleResolved,
 }: {
   comment: any;
   currentUserId: string;
+  isAdmin: boolean;
   onEdit: (id: string, content: string, images?: string[]) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  onToggleResolved: (id: string, resolved: boolean) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(comment.content);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [togglingResolved, setTogglingResolved] = useState(false);
   const isOwn = comment.userId === currentUserId;
+  const canDelete = isOwn || isAdmin;
   const [images, setImages] = useState(comment.images ?? []);
 
   const handleSave = async () => {
-    if (!draft.trim()) return;
+    if (!draft.trim() && images.length === 0) return;
     setSaving(true);
     await onEdit(comment.id, draft, images);
     setSaving(false);
     setEditing(false);
   };
 
+  const handleDelete = async () => {
+    if (!confirm("Delete this comment? This cannot be undone.")) return;
+    setDeleting(true);
+    try {
+      await onDelete(comment.id);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleToggleResolved = async () => {
+    setTogglingResolved(true);
+    try {
+      await onToggleResolved(comment.id, !comment.resolved);
+    } finally {
+      setTogglingResolved(false);
+    }
+  };
+
   return (
-    <div className="p-3 bg-[#F7F8FA] border border-[#E8E8E8] rounded-lg group">
+    <div className={`p-3 border rounded-lg group ${comment.resolved ? "bg-green-50/50 border-green-200" : "bg-[#F7F8FA] border-[#E8E8E8]"}`}>
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-full bg-primary-light text-[#0038BC] text-xs font-medium flex items-center justify-center shrink-0">
@@ -359,17 +388,41 @@ function CommentItem({
           <span className="text-xs text-slate-500 bg-[#EEEEEE] px-1.5 py-0.5 rounded">
             {comment.userRole}
           </span>
+          {comment.resolved && (
+            <span className="flex items-center gap-1 text-xs text-green-700 bg-green-100 px-1.5 py-0.5 rounded">
+              <CheckCircle2 className="w-3 h-3" /> Resolved
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-[#A0A0A0]">
-            {comment.createdAt?.replace("T", " ").substring(0, 16)}
-          </span>
+          <span className="text-xs text-[#A0A0A0]">{formatDateTime(comment.createdAt)}</span>
+          <button
+            onClick={handleToggleResolved}
+            disabled={togglingResolved}
+            title={comment.resolved ? "Mark as unresolved" : "Mark as resolved"}
+            className={`opacity-0 group-hover:opacity-100 p-1 rounded transition-all disabled:opacity-50 ${comment.resolved ? "text-green-600 hover:bg-green-100" : "text-[#A0A0A0] hover:text-green-600 hover:bg-green-50"}`}
+          >
+            {togglingResolved
+              ? <div className="w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
+              : <CheckCircle2 className="w-3.5 h-3.5" />}
+          </button>
           {isOwn && !editing && (
             <button
               onClick={() => { setDraft(comment.content); setEditing(true); }}
               className="opacity-0 group-hover:opacity-100 p-1 text-[#A0A0A0] hover:text-[#0038BC] hover:bg-primary-light rounded transition-all"
             >
               <Pencil className="w-3 h-3" />
+            </button>
+          )}
+          {canDelete && !editing && (
+            <button
+              onClick={handleDelete}
+              disabled={deleting}
+              className="opacity-0 group-hover:opacity-100 p-1 text-[#A0A0A0] hover:text-red-600 hover:bg-red-50 rounded transition-all disabled:opacity-50"
+            >
+              {deleting
+                ? <div className="w-3 h-3 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+                : <Trash2 className="w-3 h-3" />}
             </button>
           )}
         </div>
@@ -398,12 +451,7 @@ function CommentItem({
       {editing && (
         <div className="space-y-2">
           <MarkdownEditor value={draft} onChange={setDraft} placeholder="Edit comment…" />
-          <ImageAttachments
-            images={images}
-            onChange={async (next) => setImages(next)}
-            label="Comment Images"
-            compact
-          />
+          <ImageAttachments images={images} onChange={async (next) => setImages(next)} label="Comment Images" compact />
           <div className="flex gap-2">
             <Button size="sm" variant="primary" isLoading={saving} onClick={handleSave}>Save</Button>
             <Button size="sm" variant="outline" onClick={() => { setEditing(false); setDraft(comment.content); setImages(comment.images ?? []); }}>Cancel</Button>
@@ -489,9 +537,7 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
 
   if (isLoading)
     return (
-      <div className="flex justify-center py-24">
-        <div className="w-7 h-7 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
-      </div>
+      <Spinner size="md" className="py-24" />
     );
 
   if (error || !task)
@@ -544,25 +590,6 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
     reloadTask();
   };
 
-  const handleAiDesc = async () => {
-    setAiDescGenerating(true);
-    try {
-      const text = await generateWithGemini(
-        `Write a clear, concise task description for a software development task:
-        Task title: "${task.title}"
-        Category: ${task.category}
-        Priority: ${task.priority}
-
-        Include: what needs to be done, acceptance criteria, any important notes. 2-3 paragraphs, plain text.`
-      );
-      setDescDraft(text);
-    } catch (e: any) {
-      alert("AI failed: " + e.message);
-    } finally {
-      setAiDescGenerating(false);
-    }
-  };
-
   const saveSubTasks = async (subTasks: SubTask[]) => {
     await updateTask({ subTasks } as any).catch((e: any) => alert(e.message));
     reloadTask();
@@ -590,61 +617,10 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
     } catch (e: any) { alert(e.message); }
   };
 
-  const handleMentionAssign = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = mentionInput.trim();
-    if (!raw) return;
-    setMentionResult(null);
-    const emailRx = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    const updateAsgn = async (newAsgn: any[]) => {
-      try {
-        await updateTask({ assignees: newAsgn });
-        reloadTask();
-      } catch (e: any) {
-        setMentionResult({ ok: false, msg: e.message });
-      }
-    };
-
-    if (emailRx.test(raw)) {
-      const u = users.find((x) => x.email.toLowerCase() === raw.toLowerCase());
-      const list = [...task.assignees];
-      if (u) {
-        if (list.some((a) => a.userId === u.id)) { setMentionResult({ ok: false, msg: "Already assigned." }); return; }
-        list.push({ userId: u.id });
-      } else { list.push({ userId: raw }); }
-      await updateAsgn(list);
-      setMentionResult({ ok: true, msg: `Assigned ${raw}` }); setMentionInput(""); return;
-    }
-
-    if (raw.startsWith("@")) {
-      const val = raw.slice(1);
-      const team = teams.find((t) => t.name.toLowerCase() === val.toLowerCase());
-      if (team) {
-        const list = [...task.assignees];
-        const members = users.filter((u) => u.teamId === team.id);
-        let added = 0;
-        members.forEach((u) => { if (!list.some((a) => a.userId === u.id)) { list.push({ userId: u.id }); added++; } });
-        if (!list.some((a) => a.teamId === team.id)) list.push({ teamId: team.id });
-        await updateAsgn(list);
-        setMentionResult({ ok: true, msg: `Added @${team.name} (${added} members)` }); setMentionInput(""); return;
-      }
-      const u = users.find((x) => x.username.toLowerCase() === val.toLowerCase());
-      if (u) {
-        if (task.assignees.some((a) => a.userId === u.id)) { setMentionResult({ ok: false, msg: "Already assigned." }); return; }
-        await updateAsgn([...task.assignees, { userId: u.id }]);
-        setMentionResult({ ok: true, msg: `Assigned @${u.username}` }); setMentionInput(""); return;
-      }
-      setMentionResult({ ok: false, msg: `Could not find "${raw}".` }); return;
-    }
-    setMentionResult({ ok: false, msg: "Use @username, @team, or email." });
-  };
-
   const unassign = async (id: string, isTeam = false) => {
     const list = task.assignees.filter((a) => (isTeam ? a.teamId !== id : a.userId !== id));
     try { await updateTask({ assignees: list }); reloadTask(); } catch (e: any) { alert(e.message); }
   };
-
 
   const addPersonDependency = async (who: { userId?: string; teamId?: string }, note?: string) => {
     const deps = [...(task.dependencies ?? []), { ...who, note: note || undefined }];
@@ -660,7 +636,11 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
     e.preventDefault();
     if (!comment.trim()) return;
     setCommBusy(true);
-    try { await addComment(comment); setComment(""); reloadComments(); } catch (e: any) { alert(e.message); }
+    try {
+      await addComment({ content: comment, images: [] });
+      setComment("");
+      reloadComments();
+    } catch (e: any) { alert(e.message); }
     finally { setCommBusy(false); }
   };
 
@@ -682,6 +662,28 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
     } catch {
       alert("Failed to update comment.");
     }
+  };
+
+  const isAdmin = user?.role === "SUPER_ADMIN" || user?.role === "ADMIN";
+
+  const handleDeleteComment = async (id: string) => {
+    try {
+      const res = await apiFetch(`/api/comments/${id}`, { method: "DELETE" });
+      if (res.ok) reloadComments();
+      else { const d = await res.json().catch(() => ({})); alert(d.error || "Failed to delete comment."); }
+    } catch { alert("Failed to delete comment."); }
+  };
+
+  const handleToggleCommentResolved = async (id: string, resolved: boolean) => {
+    try {
+      const res = await apiFetch(`/api/comments/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resolved }),
+      });
+      if (res.ok) reloadComments();
+      else { const d = await res.json().catch(() => ({})); alert(d.error || "Failed to update comment."); }
+    } catch { alert("Failed to update comment."); }
   };
 
   const SEL =
@@ -938,7 +940,10 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
                   key={c.id}
                   comment={c}
                   currentUserId={user?.id ?? ""}
+                  isAdmin={!!isAdmin}
                   onEdit={handleEditComment}
+                  onDelete={handleDeleteComment}
+                  onToggleResolved={handleToggleCommentResolved}
                 />
               ))}
               {comments.length === 0 && (
@@ -949,7 +954,7 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
               <MarkdownEditor
                 value={comment}
                 onChange={setComment}
-                placeholder="Add a comment… use @mentions"
+                placeholder="Add a comment… use @mentions. Click the image icon to drop a photo in anywhere."
                 projectId={task.projectId}
               />
               <div className="flex justify-end">

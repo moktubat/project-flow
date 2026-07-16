@@ -1,22 +1,26 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Bold, Italic, Code, Link, Heading1, List, Sparkles, AlertCircle } from "lucide-react";
+import { Bold, Italic, Code, Link, Heading1, List, Sparkles, AlertCircle, Image as ImageIcon } from "lucide-react";
 import DOMPurify from "dompurify";
 import { apiFetch } from "@/src/lib/api";
 import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
+import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
 
 interface MarkdownEditorProps {
   value: string;
   onChange: (val: string) => void;
   placeholder?: string;
   projectId?: string;
+  extraToolbar?: React.ReactNode;
 }
 
-export function MarkdownEditor({ value, onChange, placeholder = "Write something...", projectId }: MarkdownEditorProps) {
+export function MarkdownEditor({ value, onChange, placeholder = "Write something...", projectId, extraToolbar }: MarkdownEditorProps) {
   const [isPreview, setIsPreview] = useState(false);
   const [showMention, setShowMention] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [suggestions, setSuggestions] = useState<{ users: any[]; teams: any[] }>({ users: [], teams: [] });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!projectId || !mentionQuery) { setSuggestions({ users: [], teams: [] }); return; }
@@ -67,6 +71,23 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
     setTimeout(() => { ta.focus(); const c = at + text.length + 1; ta.setSelectionRange(c, c); }, 0);
   };
 
+  const handleImageFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadingImage(true);
+    try {
+      for (const file of Array.from(files)) {
+        const data = await uploadFileToCloudinary(file);
+        if (data.url) {
+          insert(`\n![${file.name.replace(/[\[\]]/g, "")}](${data.url})\n`);
+        }
+      }
+    } catch (e: any) {
+      alert(e.message || "Image upload failed.");
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const toolbarBtns = [
     { icon: Bold, action: () => insert("**", "**"), title: "Bold" },
     { icon: Italic, action: () => insert("*", "*"), title: "Italic" },
@@ -87,6 +108,31 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
               <Icon className="w-3.5 h-3.5" />
             </button>
           ))}
+          <button
+            type="button"
+            title="Insert image"
+            disabled={uploadingImage}
+            onClick={() => imageInputRef.current?.click()}
+            className="p-1.5 text-slate-500 hover:text-[#111111] hover:bg-[#EEEEEE] rounded transition-colors disabled:opacity-50"
+          >
+            {uploadingImage
+              ? <div className="w-3.5 h-3.5 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
+              : <ImageIcon className="w-3.5 h-3.5" />}
+          </button>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            multiple
+            className="hidden"
+            onChange={(e) => { handleImageFiles(e.target.files); e.target.value = ""; }}
+          />
+          {extraToolbar && (
+            <>
+              <span className="w-px h-4 bg-[#E8E8E8] mx-1" />
+              {extraToolbar}
+            </>
+          )}
         </div>
         <div className="flex bg-[#EEEEEE] p-0.5 rounded-md text-xs">
           {["Write", "Preview"].map((t) => (

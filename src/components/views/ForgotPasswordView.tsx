@@ -3,6 +3,7 @@ import { useUIStore } from "../../store/ui-store.js";
 import { Input } from "../ui/Input.js";
 import { Button } from "../ui/Button.js";
 import { AlertCircle, CheckCircle2, ArrowLeft, KeyRound } from "lucide-react";
+import { Alert } from "../ui/Alert.js";
 
 export function ForgotPasswordView() {
     const [email, setEmail] = useState("");
@@ -62,7 +63,7 @@ export function ForgotPasswordView() {
                 <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-[#EF8F00]/5 rounded-full blur-3xl" />
             </div>
             <div className="w-full max-w-sm relative">
-                <button onClick={() => navigate("login")} className="flex items-center gap-1.5 text-sm text-[#737373] hover:text-[#111111] mb-6 transition-colors">
+                <button onClick={() => navigate("login")} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-[#111111] mb-6 transition-colors">
                     <ArrowLeft className="w-4 h-4" /> Back to sign in
                 </button>
                 <div className="text-center mb-6">
@@ -70,7 +71,7 @@ export function ForgotPasswordView() {
                         <KeyRound className="w-6 h-6 text-white" />
                     </div>
                     <h1 className="text-2xl font-bold text-[#111111]">{isResetMode ? "Set new password" : "Forgot password?"}</h1>
-                    <p className="text-sm text-[#737373] mt-1">
+                    <p className="text-sm text-slate-500 mt-1">
                         {isResetMode ? "Enter your new password below." : "Enter your email and we'll send you a reset link."}
                     </p>
                 </div>
@@ -82,17 +83,13 @@ export function ForgotPasswordView() {
                             </div>
                             <div>
                                 <p className="font-semibold text-[#111111]">Success!</p>
-                                <p className="text-sm text-[#737373] mt-1">{success}</p>
+                                <p className="text-sm text-slate-500 mt-1">{success}</p>
                             </div>
                             <Button variant="primary" className="w-full justify-center" onClick={() => navigate("login")}>Go to sign in</Button>
                         </div>
                     ) : (
                         <form onSubmit={isResetMode ? handleResetSubmit : handleForgotSubmit} className="space-y-4">
-                            {error && (
-                                <div className="flex items-start gap-2.5 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" role="alert">
-                                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" /> <span>{error}</span>
-                                </div>
-                            )}
+                            <Alert type="error" message={error} />
                             {!isResetMode ? (
                                 <Input id="forgot-email" label="Work email" type="email" placeholder="jane@company.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
                             ) : (

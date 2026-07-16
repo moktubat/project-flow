@@ -144,6 +144,16 @@ export async function uploadToCloudinary(
   }
 }
 
+// Upload signature generation for client-side direct uploads
+export function generateUploadSignature(folder: string): { timestamp: number; signature: string; apiKey: string; cloudName: string } | null {
+  if (!isCloudinaryConfigured) return null;
+  const cfg = cloudinary.config();
+  if (!cfg.api_secret || !cfg.api_key || !cfg.cloud_name) return null;
+  const timestamp = Math.round(Date.now() / 1000);
+  const signature = cloudinary.utils.api_sign_request({ timestamp, folder }, cfg.api_secret);
+  return { timestamp, signature, apiKey: cfg.api_key as string, cloudName: cfg.cloud_name as string };
+}
+
 // ─── Delete ───────────────────────────────────────────────────────────────────
 export async function deleteFromCloudinary(url: string): Promise<boolean> {
   const meta = extractPublicIdFromUrl(url);

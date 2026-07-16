@@ -1,8 +1,3 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import React, { useState, useEffect, useMemo } from "react";
 import { useProjects } from "../../hooks/useProjects.js";
 import { useUIStore } from "../../store/ui-store.js";
@@ -20,6 +15,8 @@ import { deriveProjectStatus, DerivedProjectStatus } from "../../lib/project-sta
 import { AssigneePicker } from "../AssigneePicker.js";
 import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
 import { apiFetch } from "@/src/lib/api.js";
+import { cloudinaryThumb } from "@/src/lib/cloudinary-thumb.js";
+import { Alert } from "../ui/Alert.js";
 
 const FALLBACK_COVER =
   "https://images.unsplash.com/photo-1507537297725-24a1c029d3ca?auto=format&fit=crop&q=80&w=600";
@@ -37,21 +34,6 @@ const PRIORITY_META: Record<Project["priority"], { glass: string }> = {
 };
 
 const STATUS_FILTERS = ["All", "Ongoing", "Done"] as const;
-
-// ─── Small stat pill for the header ──────────────────────────────────────────
-function StatPill({ label, value, accent = false }: { label: string; value: string | number; accent?: boolean }) {
-  return (
-    <div
-      className={`flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 transition-colors ${accent ? "border-[#0038BC]/15 bg-primary-light" : "border-[#E8E8E8] bg-white"
-        }`}
-    >
-      <span className={`font-mono text-base font-semibold ${accent ? "text-[#0038BC]" : "text-[#111111]"}`}>
-        {value}
-      </span>
-      <span className="text-[11px] uppercase tracking-wide text-[#A0A0A0]">{label}</span>
-    </div>
-  );
-}
 
 // ─── Animated radial progress, used on each card ─────────────────────────────
 function ProgressRing({ value, color, size = 34 }: { value: number; color: string; size?: number }) {
@@ -435,8 +417,9 @@ export function ProjectsView() {
                   {/* Media */}
                   <div className="relative h-36 overflow-hidden bg-[#111111]">
                     <img
-                      src={proj.coverImageUrl || FALLBACK_COVER}
+                      src={cloudinaryThumb(proj.coverImageUrl || FALLBACK_COVER, 480)}
                       alt=""
+                      loading="lazy"
                       className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.07]"
                     />
                     <div className="absolute inset-0 bg-linear-to-t from-black/55 via-black/5 to-transparent" />
@@ -531,11 +514,7 @@ export function ProjectsView() {
         size="lg"
       >
         <form onSubmit={handleSubmit} className="space-y-5">
-          {formError && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />{formError}
-            </div>
-          )}
+          <Alert type="error" message={formError} />
 
           <Input id="proj-title" label="Project name" placeholder="e.g. Q4 Cloud Migration" value={projName} onChange={(e) => setProjName(e.target.value)} required />
 
