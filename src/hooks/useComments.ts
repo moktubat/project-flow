@@ -1,42 +1,27 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useApiQuery, useApiMutation } from "../lib/query-hooks.js";
 import { Comment } from "../types/index.js";
 
 export function useComments(taskId?: string) {
   const queryClient = useQueryClient();
 
-  const query = useQuery<Comment[]>({
-    queryKey: ["comments", taskId],
-    queryFn: async () => {
-      const res = await fetch(`/api/comments?taskId=${taskId}`, {
-        credentials: "include",
-      });
-      if (!res.ok) {
-        throw new Error("Failed to load comments.");
-      }
-      return res.json();
-    },
-    enabled: !!taskId,
-  });
+  const query = useApiQuery<Comment[]>(
+    ["comments", taskId],
+    taskId ? `/api/comments?taskId=${taskId}` : null,
+    { fallbackError: "Failed to load comments." }
+  );
 
-  const addCommentMutation = useMutation({
-    mutationFn: async ({ content, images }: { content: string; images?: string[] }) => {
-      if (!taskId) throw new Error("Task ID required.");
-      const res = await fetch("/api/comments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ taskId, content, images: images ?? [] }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to add comment.");
-      }
-      return data;
+  const addCommentMutation = useApiMutation<{ content: string; images?: string[] }, Comment>(
+    {
+      url: "/api/comments",
+      method: "POST",
+      body: ({ content, images }) => ({ taskId, content, images: images ?? [] }),
+      fallbackError: "Failed to add comment.",
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["comments", taskId] });
-    },
-  });
+    {
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comments", taskId] }),
+    }
+  );
 
   return {
     comments: query.data ?? [],

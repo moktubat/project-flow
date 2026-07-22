@@ -17,6 +17,8 @@ import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
 import { apiFetch } from "@/src/lib/api.js";
 import { cloudinaryThumb } from "@/src/lib/cloudinary-thumb.js";
 import { Alert } from "../ui/Alert.js";
+import { Select } from "../ui/Select.js";
+import { Dropzone } from "../ui/Dropzone.js";
 
 const FALLBACK_COVER =
   "https://images.unsplash.com/photo-1507537297725-24a1c029d3ca?auto=format&fit=crop&q=80&w=600";
@@ -110,7 +112,6 @@ export function ProjectsView() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [priority, setPriority] = useState<any>("Medium");
-  const [status, setStatus] = useState<any>("Planning");
   const [selectedMembers, setSelectedMembers] = useState<{ userId?: string; teamId?: string }[]>([]);
   const [teamsList, setTeamsList] = useState<{ id: string; name: string }[]>([]);
   const [workspaceRecentIds, setWorkspaceRecentIds] = useState<string[]>([]);
@@ -182,8 +183,6 @@ export function ProjectsView() {
     });
   }, [projects, query, statusFilter, projectStatuses]);
 
-  const activeCount = projects.filter((p) => (projectStatuses[p.id] ?? "Ongoing") === "Ongoing").length;
-
   const trackedProjects = projects.filter((p) => (projectStats[p.id]?.total ?? 0) > 0);
   const avgCompletion = trackedProjects.length
     ? Math.round(trackedProjects.reduce((s, p) => s + projectStats[p.id].pct, 0) / trackedProjects.length)
@@ -246,10 +245,6 @@ export function ProjectsView() {
       setIsSubmitting(false);
     }
   };
-
-
-  const SEL =
-    "w-full px-3 py-2 bg-white border border-[#D0D0D0] rounded-xl text-sm focus:outline-none focus:ring-4 focus:ring-[#0038BC]/10 focus:border-[#0038BC] transition-shadow";
 
   const hasActiveFilters = query.trim() !== "" || statusFilter !== "All";
 
@@ -521,13 +516,11 @@ export function ProjectsView() {
           {/* Cover image */}
           <div>
             <label className="mb-1.5 block text-sm font-medium text-[#3D3D3D]">Cover image</label>
-            <div
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) uploadCover(f); }}
-              onClick={() => document.getElementById("cover-upload-proj")?.click()}
-              className="group relative flex h-28 cursor-pointer items-center justify-center gap-3 overflow-hidden rounded-xl border-2 border-dashed border-[#D0D0D0] transition-colors hover:border-[#0038BC]"
+            <Dropzone
+              onFile={uploadCover}
+              accept="image/*"
+              className="group relative flex h-28 items-center justify-center gap-3 overflow-hidden rounded-xl"
             >
-              <input id="cover-upload-proj" type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCover(f); }} />
               {coverUrl ? (
                 <>
                   <img src={coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-90" />
@@ -547,8 +540,8 @@ export function ProjectsView() {
                   <span className="text-xs">Drop an image, or click to browse</span>
                 </div>
               )}
-            </div>
-            {cloudinaryError && <p className="mt-1 text-xs text-[#EF8F00]">{cloudinaryError}</p>}
+            </Dropzone>
+            <Alert type="error" message={cloudinaryError} className="mt-1 text-xs py-2" />
             <Input label="Or paste a cover URL" placeholder="https://…" value={coverUrl} onChange={(e) => setCoverUrl(e.target.value)} className="mt-2" />
           </div>
 
@@ -560,9 +553,9 @@ export function ProjectsView() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-[#3D3D3D]">Priority</label>
-              <select value={priority} onChange={(e) => setPriority(e.target.value)} className={SEL}>
+              <Select value={priority} onChange={(e) => setPriority(e.target.value)}>
                 {["Low", "Medium", "High", "Critical"].map((p) => <option key={p}>{p}</option>)}
-              </select>
+              </Select>
             </div>
           </div>
 

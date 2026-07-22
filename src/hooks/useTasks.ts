@@ -1,42 +1,31 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
+import { useApiQuery, useApiMutation } from "../lib/query-hooks.js";
 import { Task } from "../types/index.js";
 
 export function useTasks(projectId?: string) {
   const queryClient = useQueryClient();
 
-  const query = useQuery<Task[]>({
-    queryKey: ["tasks", projectId],
-    queryFn: async () => {
-      const url = projectId ? `/api/tasks?projectId=${projectId}` : "/api/tasks";
-      const res = await fetch(url, { credentials: "include" });
-      if (!res.ok) {
-        const errObj = await res.json().catch(() => ({}));
-        throw new Error(errObj.error || "Failed to load tasks.");
-      }
-      const json = await res.json();
-      return json.data ?? json;
-    },
-  });
+  const query = useApiQuery<Task[]>(
+    ["tasks", projectId],
+    projectId ? `/api/tasks?projectId=${projectId}` : "/api/tasks",
+    {
+      fallbackError: "Failed to load tasks.",
+      select: (json) => json.data ?? json,
+    }
+  );
 
-  const createMutation = useMutation({
-    mutationFn: async (taskData: Partial<Task>) => {
-      const payload = { ...taskData };
-      if (projectId) payload.projectId = projectId;
-      const res = await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create task.");
-      return data;
+  const createMutation = useApiMutation<Partial<Task>, Task>(
+    {
+      url: "/api/tasks",
+      method: "POST",
+      body: (taskData) => (projectId ? { ...taskData, projectId } : taskData),
+      fallbackError: "Failed to create task.",
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
-    },
-  });
+    {
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
+    }
+  );
 
   const updateLocalTask = useCallback((updatedTask: Task) => {
     queryClient.setQueryData<Task[]>(["tasks", projectId], (old) =>
@@ -46,9 +35,7 @@ export function useTasks(projectId?: string) {
 
   const updateTaskStatus = useCallback((taskId: string, newStatus: string) => {
     queryClient.setQueryData<Task[]>(["tasks", projectId], (old) =>
-      old?.map((t) =>
-        t.id === taskId ? { ...t, status: newStatus as Task["status"] } : t
-      ) ?? []
+      old?.map((t) => (t.id === taskId ? { ...t, status: newStatus as Task["status"] } : t)) ?? []
     );
   }, [queryClient, projectId]);
 

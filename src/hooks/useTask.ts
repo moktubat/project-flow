@@ -1,79 +1,61 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useApiQuery, useApiMutation } from "../lib/query-hooks.js";
 import { Task } from "../types/index.js";
 
 export function useTask(taskId?: string) {
   const queryClient = useQueryClient();
 
-  const query = useQuery<Task>({
-    queryKey: ["task", taskId],
-    queryFn: async () => {
-      const res = await fetch(`/api/tasks/${taskId}`, { credentials: "include" });
-      if (!res.ok) {
-        const errObj = await res.json().catch(() => ({}));
-        throw new Error(errObj.error || "Failed to load task details.");
-      }
-      return res.json();
-    },
-    enabled: !!taskId,
-  });
+  const query = useApiQuery<Task>(
+    ["task", taskId],
+    taskId ? `/api/tasks/${taskId}` : null,
+    { fallbackError: "Failed to load task details." }
+  );
 
-  const updateTaskMutation = useMutation({
-    mutationFn: async (data: Partial<Task>) => {
-      if (!taskId) throw new Error("Task ID required.");
-      const res = await fetch(`/api/tasks/${taskId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(data),
-      });
-      const updated = await res.json();
-      if (!res.ok) throw new Error(updated.error || "Failed to update task.");
-      return updated;
+  const updateTaskMutation = useApiMutation<Partial<Task>, Task>(
+    {
+      url: () => `/api/tasks/${taskId}`,
+      method: "PUT",
+      body: (data) => data,
+      fallbackError: "Failed to update task.",
     },
-    onSuccess: (updated) => {
-      queryClient.setQueryData(["task", taskId], updated);
-      if (updated.projectId) {
-        queryClient.invalidateQueries({ queryKey: ["tasks", updated.projectId] });
-      }
-    },
-  });
+    {
+      onSuccess: (updated) => {
+        queryClient.setQueryData(["task", taskId], updated);
+        if ((updated as any).projectId) {
+          queryClient.invalidateQueries({ queryKey: ["tasks", (updated as any).projectId] });
+        }
+      },
+    }
+  );
 
-  const logHoursMutation = useMutation({
-    mutationFn: async (hoursData: { hours: number; note: string; startTime?: string; endTime?: string }) => {
-      if (!taskId) throw new Error("Task ID required.");
-      const res = await fetch(`/api/tasks/${taskId}/log-hours`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(hoursData),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to log time.");
-      return data;
+  const logHoursMutation = useApiMutation<
+    { hours: number; note: string; startTime?: string; endTime?: string },
+    any
+  >(
+    {
+      url: () => `/api/tasks/${taskId}/log-hours`,
+      method: "POST",
+      body: (hoursData) => hoursData,
+      fallbackError: "Failed to log time.",
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["task", taskId] });
-    },
-  });
+    {
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: ["task", taskId] }),
+    }
+  );
 
-  const deleteTaskMutation = useMutation({
-    mutationFn: async () => {
-      if (!taskId) throw new Error("Task ID required.");
-      const res = await fetch(`/api/tasks/${taskId}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to delete task.");
-      }
-      return true;
+  const deleteTaskMutation = useApiMutation<void, unknown>(
+    {
+      url: () => `/api/tasks/${taskId}`,
+      method: "DELETE",
+      fallbackError: "Failed to delete task.",
     },
-    onSuccess: () => {
-      queryClient.removeQueries({ queryKey: ["task", taskId] });
-      queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    },
-  });
+    {
+      onSuccess: () => {
+        queryClient.removeQueries({ queryKey: ["task", taskId] });
+        queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      },
+    }
+  );
 
   return {
     task: query.data ?? null,

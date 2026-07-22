@@ -13,12 +13,11 @@ import { TaskListBoard } from "../tasklist/TaskListBoard.js";
 import { ProjectSprintAnalytics } from "../project/ProjectSprintAnalytics.js";
 import { DateRangePicker } from "../ui/DateRangePicker.js";
 import { User } from "../../types/index.js";
-import { AssigneePicker } from "../AssigneePicker.js";
 import { deriveProjectStatus } from "../../lib/project-status.js";
 import {
-  Plus, Calendar, FileSpreadsheet, Trash2, Paperclip, Users,
+  Plus, FileSpreadsheet, Trash2, Paperclip, Users,
   ArrowLeft, TrendingUp, Clock, Download, Settings, Link,
-  Copy, Check, AlertCircle, Pencil, X, Sparkles, ImageIcon, Save,
+  Copy, Check, Pencil, X, Sparkles, ImageIcon, Save,
 } from "lucide-react";
 import DOMPurify from "dompurify";
 import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
@@ -28,72 +27,14 @@ import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
 import { Alert } from "../ui/Alert.js";
 import { Spinner } from "../ui/Spinner.js";
 import { EmptyState } from "../ui/EmptyState.js";
-
-const SEL = "w-full px-3 py-2 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC] focus:ring-2 focus:ring-[#0038BC]/10";
+import { Select } from "../ui/Select.js";
+import { Dropzone } from "../ui/Dropzone.js";
+import { TaskForm } from "../task/TaskForm.js";
+import { InlineEditText } from "../ui/InlineEditText.js";
 
 const IMAGE_EXT_RE = /\.(jpe?g|png|gif|webp|bmp|svg)$/i;
 function isImageFile(name: string, url: string): boolean {
   return IMAGE_EXT_RE.test(name) || IMAGE_EXT_RE.test(url);
-}
-
-// ─── Inline-editable field ────────────────────────────────────────────────────
-function InlineEditText({
-  value,
-  onSave,
-  className = "",
-  inputClassName = "",
-  placeholder = "Click to edit…",
-  as: Tag = "h2",
-}: {
-  value: string;
-  onSave: (v: string) => Promise<void>;
-  className?: string;
-  inputClassName?: string;
-  placeholder?: string;
-  as?: keyof JSX.IntrinsicElements;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const [saving, setSaving] = useState(false);
-
-  const commit = async () => {
-    if (!draft.trim() || draft === value) { setEditing(false); return; }
-    setSaving(true);
-    await onSave(draft.trim());
-    setSaving(false);
-    setEditing(false);
-  };
-
-  if (editing) {
-    return (
-      <div className="flex items-center gap-2 w-full">
-        <input
-          autoFocus
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commit();
-            if (e.key === "Escape") { setDraft(value); setEditing(false); }
-          }}
-          className={`flex-1 bg-transparent border-b-2 border-white focus:outline-none ${inputClassName}`}
-          placeholder={placeholder}
-        />
-        <button onClick={commit} disabled={saving} className="p-1 bg-white/20 hover:bg-white/30 rounded transition-colors">
-          {saving ? <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" /> : <Check className="w-3.5 h-3.5 text-white" />}
-        </button>
-        <button onClick={() => { setDraft(value); setEditing(false); }} className="p-1 hover:bg-white/20 rounded transition-colors">
-          <X className="w-3.5 h-3.5 text-white/70" />
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className={`group flex items-center gap-2 cursor-pointer ${className}`} onClick={() => { setDraft(value); setEditing(true); }}>
-      <Tag className="leading-tight">{value || placeholder}</Tag>
-      <Pencil className="w-3.5 h-3.5 text-white/50 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 mt-0.5" />
-    </div>
-  );
 }
 
 export function ProjectDetailsView({ projectId }: { projectId: string }) {
@@ -129,20 +70,6 @@ export function ProjectDetailsView({ projectId }: { projectId: string }) {
   const [editingCover, setEditingCover] = useState(false);
   const [coverDraft, setCoverDraft] = useState("");
   const [coverUploading, setCoverUploading] = useState(false);
-
-  // Task form
-  const [tTitle, setTTitle] = useState("");
-  const [tDesc, setTDesc] = useState("");
-  const [tStatus, setTStatus] = useState<any>("To Do");
-  const [tPri, setTPri] = useState<any>("Medium");
-  const [tCat, setTCat] = useState<any>("Development");
-  const [tDue, setTDue] = useState("");
-  const [tEst, setTEst] = useState("");
-  const [tAsgn, setTAsgn] = useState<{ userId?: string; teamId?: string }[]>([]);
-  const [tDeps, setTDeps] = useState<{ taskId?: string; userId?: string; teamId?: string; note?: string }[]>([]);
-  const [depNote, setDepNote] = useState("");
-  const [tErr, setTErr] = useState<string | null>(null);
-  const [tBusy, setTBusy] = useState(false);
 
   // File form
   const [fName, setFName] = useState("");
@@ -269,25 +196,6 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
     reloadProject();
   };
 
-  const handleCreateTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tTitle.trim() || !tDue) { setTErr("Title and due date are required."); return; }
-    setTBusy(true); setTErr(null);
-    try {
-      const depsWithNote = tDeps.map((d) => (depNote.trim() ? { ...d, note: depNote.trim() } : d));
-      const res = await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, title: tTitle, richTextDesc: DOMPurify.sanitize(tDesc), status: tStatus, priority: tPri, category: tCat, dueDate: tDue, estimatedHours: Number(tEst) || 0, assignees: tAsgn, dependencies: depsWithNote }),
-      });
-      if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
-      setTaskPanel(false);
-      setTTitle(""); setTDesc(""); setTDue(""); setTEst(""); setTAsgn([]); setTDeps([]); setDepNote("");
-      reloadTasks();
-    } catch (e: any) { setTErr(e.message); }
-    finally { setTBusy(false); }
-  };
-
   const uploadToCloudinary = async (file: File) => {
     setUploading(true);
     setUploadErr(null);
@@ -366,17 +274,15 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
           {editingCover ? (
             <div className="absolute inset-0 z-10 bg-black/80 flex flex-col items-center justify-center gap-3 p-4">
               <p className="text-white text-sm font-medium">Update cover image</p>
-              <div
-                className="border-2 border-dashed border-white/40 rounded-xl p-4 w-full max-w-xs text-center cursor-pointer hover:border-white/70 transition-colors"
-                onClick={() => document.getElementById("cover-edit-inp")?.click()}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) uploadCoverToCloudinary(f); }}
+              <Dropzone
+                onFile={uploadCoverToCloudinary}
+                accept="image/*"
+                className="border-white/40 hover:border-white/70 text-white max-w-xs p-4"
               >
-                <input id="cover-edit-inp" type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCoverToCloudinary(f); }} />
                 {coverUploading ? <p className="text-white/70 text-sm animate-pulse">Uploading…</p> :
                   coverDraft ? <p className="text-green-400 text-sm font-medium">Image ready ✓</p> :
                     <p className="text-white/60 text-sm">Drop or click to upload</p>}
-              </div>
+              </Dropzone>
               <Input
                 value={coverDraft}
                 onChange={(e) => setCoverDraft(e.target.value)}
@@ -421,6 +327,7 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
                 value={project.name}
                 onSave={handleSaveTitle}
                 as="h2"
+                variant="hero"
                 className="text-white"
                 inputClassName="text-xl font-semibold text-white"
               />
@@ -663,80 +570,37 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
 
       {/* New task panel */}
       <SlidePanel isOpen={isTaskPanel} onClose={() => setTaskPanel(false)} title="New task" description={`Project: ${project.name}`} size="lg">
-        <form onSubmit={handleCreateTask} className="space-y-4">
-          <Alert type="error" message={tErr} />
-          <Input label="Task title" value={tTitle} onChange={(e) => setTTitle(e.target.value)} placeholder="e.g. Implement auth" required />
-          <div className="grid grid-cols-2 gap-3">
-            <Input label="Est. hours" type="number" value={tEst} onChange={(e) => setTEst(e.target.value)} placeholder="4" />
-            <Input label="Due date" type="date" value={tDue} onChange={(e) => setTDue(e.target.value)} required />
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            {([
-              ["Status", tStatus, setTStatus, ["To Do", "In Progress", "Review", "Done"]],
-              ["Priority", tPri, setTPri, ["Low", "Medium", "High", "Critical"]],
-              ["Category", tCat, setTCat, ["Development", "Design", "QA", "Management", "Billing", "Others"]],
-            ] as any[]).map(([lbl, val, set, opts]) => (
-              <div key={lbl}>
-                <label className="block text-xs text-slate-500 mb-1">{lbl}</label>
-                <select value={val} onChange={(e) => set(e.target.value)} className={SEL}>
-                  {opts.map((o: string) => <option key={o}>{o}</option>)}
-                </select>
-              </div>
-            ))}
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Description</label>
-            <MarkdownEditor value={tDesc} onChange={setTDesc} projectId={projectId} />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500 mb-1.5">Assignees</label>
-            <AssigneePicker
-              users={users}
-              teams={teams}
-              selected={tAsgn}
-              onChange={(next) => setTAsgn(next as any)}
-              recentIds={project.recentAssignees}
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500 mb-1.5">Dependencies (person/team blockers)</label>
-            <AssigneePicker
-              users={users}
-              teams={teams}
-              selected={tDeps.map((d) => ({ userId: d.userId, teamId: d.teamId }))}
-              onChange={(next) => setTDeps(next.map((n) => ({ ...n, note: depNote.trim() || undefined })))}
-              recentIds={project.recentAssignees}
-            />
-            {tDeps.length > 0 && (
-              <input
-                value={depNote}
-                onChange={(e) => setDepNote(e.target.value)}
-                placeholder="Optional note — why is this blocked?"
-                className="w-full mt-2 px-3 py-2 border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC]"
-              />
-            )}
-          </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#E8E8E8]">
-            <Button type="button" variant="outline" onClick={() => setTaskPanel(false)}>Cancel</Button>
-            <Button type="submit" variant="primary" isLoading={tBusy}>Create task</Button>
-          </div>
-        </form>
+        <TaskForm
+          fixedProjectId={projectId}
+          showAssigneesAndDependencies
+          users={users}
+          teams={teams}
+          recentAssigneeIds={project.recentAssignees}
+          onCancel={() => setTaskPanel(false)}
+          onSubmit={async (payload) => {
+            const res = await fetch("/api/tasks", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
+            setTaskPanel(false);
+            reloadTasks();
+          }}
+        />
       </SlidePanel>
 
       {/* Add file panel */}
       <SlidePanel isOpen={isFilePanel} onClose={() => setFilePanel(false)} title="Add file" description="Attach a document or link to this project." size="md">
         <form onSubmit={handleFileSubmit} className="space-y-4">
           <Alert type="error" message={fErr} />
-          <div
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) uploadToCloudinary(f); }}
-            onClick={() => document.getElementById("file-inp")?.click()}
-            className="border-2 border-dashed border-[#D0D0D0] rounded-lg p-6 text-center cursor-pointer hover:border-[#0038BC] transition-colors">
-            <input id="file-inp" type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadToCloudinary(f); }} />
-            <Paperclip className="w-6 h-6 text-[#A0A0A0] mx-auto mb-2" />
-            {uploading ? <p className="text-sm text-slate-500 animate-pulse">Uploading…</p> : fUrl ? <p className="text-sm text-green-600 font-medium">File uploaded ✓</p> : <p className="text-sm text-slate-500">Drop or click to upload</p>}
-            {uploadErr && <p className="text-xs text-[#EF8F00] mt-1">{uploadErr}</p>}
-          </div>
+          <Dropzone onFile={uploadToCloudinary} className="rounded-lg p-6">
+            <div className="flex flex-col items-center">
+              <Paperclip className="w-6 h-6 text-[#A0A0A0] mb-2" />
+              {uploading ? <p className="text-sm text-slate-500 animate-pulse">Uploading…</p> : fUrl ? <p className="text-sm text-green-600 font-medium">File uploaded ✓</p> : <p className="text-sm text-slate-500">Drop or click to upload</p>}
+              {uploadErr && <p className="text-xs text-[#EF8F00] mt-1">{uploadErr}</p>}
+            </div>
+          </Dropzone>
           <Input label="File name" value={fName} onChange={(e) => setFName(e.target.value)} required />
           <Input label="File URL" value={fUrl} onChange={(e) => setFUrl(e.target.value)} placeholder="https://…" required />
           <div className="flex justify-end gap-2 pt-2 border-t border-[#E8E8E8]">
@@ -757,16 +621,16 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-slate-500 mb-1">Role</label>
-                <select value={invRole} onChange={(e) => setInvRole(e.target.value)} className={SEL}>
+                <Select value={invRole} onChange={(e) => setInvRole(e.target.value)}>
                   {["PROJECT_MANAGER", "TEAM_LEAD", "DEVELOPER", "DESIGNER", "SENIOR", "JUNIOR"].map((r) => <option key={r} value={r}>{r}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs text-slate-500 mb-1">Team</label>
-                <select value={invTeam} onChange={(e) => setInvTeam(e.target.value)} className={SEL}>
+                <Select value={invTeam} onChange={(e) => setInvTeam(e.target.value)}>
                   <option value="">No team</option>
                   {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
+                </Select>
               </div>
             </div>
             <div className="flex items-center gap-2 bg-white border border-[#E8E8E8] rounded-lg px-3 py-2">
@@ -787,15 +651,13 @@ Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Us
                     <p className="text-xs text-slate-500">@{u.username}</p>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <select value={editRoles[u.id] ?? u.role} onChange={(e) => setEditRoles((p) => ({ ...p, [u.id]: e.target.value }))}
-                      className="px-2 py-1 border border-[#D0D0D0] rounded-lg text-xs bg-white focus:outline-none">
+                    <Select value={editRoles[u.id] ?? u.role} onChange={(e) => setEditRoles((p) => ({ ...p, [u.id]: e.target.value }))} className="px-2 py-1 text-xs">
                       {["PROJECT_MANAGER", "TEAM_LEAD", "DEVELOPER", "DESIGNER", "SENIOR", "JUNIOR"].map((r) => <option key={r}>{r}</option>)}
-                    </select>
-                    <select value={editTeams[u.id] ?? (u.teamId ?? "none")} onChange={(e) => setEditTeams((p) => ({ ...p, [u.id]: e.target.value }))}
-                      className="px-2 py-1 border border-[#D0D0D0] rounded-lg text-xs bg-white focus:outline-none">
+                    </Select>
+                    <Select value={editTeams[u.id] ?? (u.teamId ?? "none")} onChange={(e) => setEditTeams((p) => ({ ...p, [u.id]: e.target.value }))} className="px-2 py-1 text-xs">
                       <option value="none">No team</option>
                       {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
+                    </Select>
                     <Button size="sm" variant="outline" isLoading={savingUser === u.id} onClick={() => saveUserDetails(u.id, u)}>Save</Button>
                     <button onClick={() => removeFromProject(u.id)} className="p-1.5 text-red-500 hover:bg-red-50 rounded transition-colors">
                       <Trash2 className="w-3.5 h-3.5" />

@@ -1,37 +1,25 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useApiQuery, useApiMutation } from "../lib/query-hooks.js";
 import { Project } from "../types/index.js";
 
 export function useProjects() {
   const queryClient = useQueryClient();
 
-  const query = useQuery<Project[]>({
-    queryKey: ["projects"],
-    queryFn: async () => {
-      const res = await fetch("/api/projects", { credentials: "include" });
-      if (!res.ok) {
-        const errObj = await res.json().catch(() => ({}));
-        throw new Error(errObj.error || "Failed to load projects.");
-      }
-      return res.json();
-    },
+  const query = useApiQuery<Project[]>(["projects"], "/api/projects", {
+    fallbackError: "Failed to load projects.",
   });
 
-  const createMutation = useMutation({
-    mutationFn: async (projectData: Partial<Project>) => {
-      const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(projectData),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create project.");
-      return data;
+  const createMutation = useApiMutation<Partial<Project>, Project>(
+    {
+      url: "/api/projects",
+      method: "POST",
+      body: (projectData) => projectData,
+      fallbackError: "Failed to create project.",
     },
-    onSuccess: () => {
-      return queryClient.invalidateQueries({ queryKey: ["projects"] });
-    },
-  });
+    {
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    }
+  );
 
   return {
     projects: query.data ?? [],

@@ -21,59 +21,8 @@ import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
 import { ImageAttachments } from "../ImageAttachments.js";
 import { formatDateTime } from "@/src/lib/date.js";
 import { Spinner } from "../ui/Spinner.js";
-
-// ─── Inline-editable title ────────────────────────────────────────────────────
-function EditableTitle({
-  value,
-  onSave,
-}: {
-  value: string;
-  onSave: (v: string) => Promise<void>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-
-  const commit = async () => {
-    if (draft.trim() && draft !== value) await onSave(draft.trim());
-    setEditing(false);
-  };
-
-  if (editing) {
-    return (
-      <div className="flex items-center gap-2 w-full">
-        <input
-          autoFocus
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commit();
-            if (e.key === "Escape") { setDraft(value); setEditing(false); }
-          }}
-          className="flex-1 text-lg font-semibold text-[#111111] border-b-2 border-[#0038BC] bg-transparent focus:outline-none py-0.5"
-        />
-        <button onClick={commit} className="p-1 text-green-600 hover:bg-green-50 rounded">
-          <Check className="w-4 h-4" />
-        </button>
-        <button onClick={() => { setDraft(value); setEditing(false); }} className="p-1 text-slate-500 hover:bg-[#F4F4F4] rounded">
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex items-start gap-2 group">
-      <h1 className="text-lg font-semibold text-[#111111] leading-snug">{value}</h1>
-      <button
-        onClick={() => { setDraft(value); setEditing(true); }}
-        className="opacity-0 group-hover:opacity-100 p-1 text-[#A0A0A0] hover:text-[#0038BC] hover:bg-primary-light rounded transition-all mt-0.5"
-        title="Edit title"
-      >
-        <Pencil className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
-}
+import { Select } from "../ui/Select.js";
+import { InlineEditText } from "../ui/InlineEditText.js";
 
 // ─── Sub-task list (fixed) ────────────────────────────────────────────────────
 function SubTaskList({
@@ -476,7 +425,6 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
   const [depNoteDraft, setDepNoteDraft] = useState("");
 
   // Assign
-  const [mentionInput, setMentionInput] = useState("");
   const [mentionResult, setMentionResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // Time log
@@ -686,9 +634,6 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
     } catch { alert("Failed to update comment."); }
   };
 
-  const SEL =
-    "appearance-none px-3 py-1.5 pr-8 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC]";
-
   const subTasks: SubTask[] = (task as any).subTasks ?? [];
 
   // Derived: auto-computed hours when start+end selected
@@ -716,24 +661,24 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
               </span>
               <span className="text-xs text-[#A0A0A0]">{task.projectName}</span>
             </div>
-            <EditableTitle value={task.title} onSave={saveTitle} />
+            <InlineEditText value={task.title} onSave={saveTitle} />
           </div>
           <div className="flex items-center gap-3 shrink-0">
             <div>
               <label className="block text-xs text-slate-500 mb-1">Status</label>
               <div className="relative">
-                <select value={task.status} onChange={(e) => changeStatus(e.target.value)} className={SEL}>
+                <Select value={task.status} onChange={(e) => changeStatus(e.target.value)}>
                   {["To Do", "In Progress", "Review", "Done"].map((s) => <option key={s}>{s}</option>)}
-                </select>
+                </Select>
                 <ChevronDown className="w-3.5 h-3.5 text-[#A0A0A0] absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
               </div>
             </div>
             <div>
               <label className="block text-xs text-slate-500 mb-1">Priority</label>
               <div className="relative">
-                <select value={task.priority} onChange={(e) => changePriority(e.target.value)} className={SEL}>
+                <Select value={task.priority} onChange={(e) => changePriority(e.target.value)}>
                   {["Low", "Medium", "High", "Critical"].map((p) => <option key={p}>{p}</option>)}
-                </select>
+                </Select>
                 <ChevronDown className="w-3.5 h-3.5 text-[#A0A0A0] absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
               </div>
             </div>

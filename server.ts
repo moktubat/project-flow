@@ -9,7 +9,7 @@ import path from "path";
 import crypto from "crypto";
 import bcrypt from "bcrypt";
 import cors from "cors";
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import helmet from "helmet";
 import { dbStore, waitForDbReady } from "./server/db.js";
 import { Role, UserStatus } from "./src/types/index.js";
@@ -178,12 +178,16 @@ async function buildApp() {
   // Vercel's proxy sends both X-Forwarded-For and a standardized Forwarded
   // header; express-rate-limit refuses to guess between them. Resolve the
   // client IP ourselves so the limiter never throws mid-request.
-  const ipKeyGenerator = (req: express.Request) => {
+  const resolveClientIp = (req: express.Request): string => {
     const xff = req.headers["x-forwarded-for"];
     if (typeof xff === "string" && xff.length > 0) {
       return xff.split(",")[0].trim();
     }
     return req.ip ?? req.socket.remoteAddress ?? "unknown";
+  };
+
+  const rateLimitKeyGenerator = (req: express.Request) => {
+    return ipKeyGenerator(resolveClientIp(req));
   };
 
   // General API rate limiter
@@ -192,8 +196,9 @@ async function buildApp() {
     limit: 600,
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: ipKeyGenerator,
+    keyGenerator: rateLimitKeyGenerator,
   });
+
   app.use("/api", apiLimiter);
 
   // Tight limiter for auth endpoints
@@ -203,7 +208,7 @@ async function buildApp() {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many attempts. Please try again later." },
-    keyGenerator: ipKeyGenerator,
+    keyGenerator: rateLimitKeyGenerator,
   });
 
   const aiLimiter = rateLimit({
@@ -212,7 +217,7 @@ async function buildApp() {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "AI generation rate limit reached. Please try again later." },
-    keyGenerator: ipKeyGenerator,
+    keyGenerator: rateLimitKeyGenerator,
   });
 
   const inviteValidateLimiter = rateLimit({
@@ -221,7 +226,7 @@ async function buildApp() {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many validation attempts. Please try again later." },
-    keyGenerator: ipKeyGenerator,
+    keyGenerator: rateLimitKeyGenerator,
   });
 
   // ─── Auth middleware ──────
@@ -845,10 +850,7 @@ async function buildApp() {
     const current = new Set(project.members || []);
     let changed = false;
     for (const id of idsToAdd) {
-      if (!current.has(id)) {
-        current.add(id);
-        changed = true;
-      }
+      if (!current.has(id)) { current.add(id); changed = true; }
     }
     if (changed) {
       await dbStore.updateProject(project.id, { members: Array.from(current) } as any);

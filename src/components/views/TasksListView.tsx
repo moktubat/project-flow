@@ -5,13 +5,13 @@ import { useUIStore } from "../../store/ui-store.js";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
 import { Button } from "../ui/Button.js";
 import { SlidePanel } from "../ui/SlidePanel.js";
-import { Input } from "../ui/Input.js";
-import { MarkdownEditor } from "../editor/MarkdownEditor.js";
 import { CheckSquare, Calendar, Clock, Filter, Plus, AlertCircle } from "lucide-react";
 import { CATEGORY_STYLES, PRIORITY_STYLES } from "@/src/lib/badge-styles.js";
 import { Alert } from "../ui/Alert.js";
 import { Spinner } from "../ui/Spinner.js";
 import { EmptyState } from "../ui/EmptyState.js";
+import { Select } from "../ui/Select.js";
+import { TaskForm } from "../task/TaskForm.js";
 
 export function TasksListView() {
   usePageTitle("My Tasks", "View and manage all your tasks across every project in ProjectFlow.");
@@ -27,14 +27,9 @@ export function TasksListView() {
 
   const [taskTitle, setTaskTitle] = useState("");
   const [taskProjectId, setTaskProjectId] = useState("");
-  const [taskCategory, setTaskCategory] = useState<any>("Development");
-  const [taskPriority, setTaskPriority] = useState<any>("Medium");
-  const [taskStatus, setTaskStatus] = useState<any>("To Do");
-  const [taskDueDate, setTaskDueDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [taskEstHours, setTaskEstHours] = useState("1");
   const [taskDescription, setTaskDescription] = useState("");
   const [createTaskError, setCreateTaskError] = useState<string | null>(null);
-  const [isCreatingTask, setIsCreatingTask] = useState(false);
 
   useEffect(() => {
     if (projects.length && !taskProjectId) setTaskProjectId(projects[0].id);
@@ -47,35 +42,6 @@ export function TasksListView() {
     setCreateTaskError(null);
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!taskProjectId) { setCreateTaskError("Select a project."); return; }
-    if (!taskTitle.trim()) { setCreateTaskError("Task title is required."); return; }
-    setIsCreatingTask(true);
-    setCreateTaskError(null);
-    try {
-      await createTask({
-        projectId: taskProjectId,
-        title: taskTitle.trim(),
-        richTextDesc: taskDescription.trim(),
-        status: taskStatus,
-        priority: taskPriority,
-        category: taskCategory,
-        dueDate: taskDueDate,
-        estimatedHours: Number(taskEstHours) || 0,
-        assignees: [],
-        timeLogs: [],
-      });
-      resetForm();
-      setIsPanelOpen(false);
-      refreshTasks();
-    } catch (err: any) {
-      setCreateTaskError(err.message);
-    } finally {
-      setIsCreatingTask(false);
-    }
-  };
-
   const filtered = tasks.filter((t) => {
     if (filterPriority !== "All" && t.priority !== filterPriority) return false;
     if (filterCategory !== "All" && t.category !== filterCategory) return false;
@@ -83,13 +49,8 @@ export function TasksListView() {
     return true;
   });
 
-  // Derive selected project name for a helpful panel subtitle
-  const selectedProject = projects.find((p) => p.id === taskProjectId);
-
   const selectCls =
     "px-2.5 py-1.5 border border-[#D0D0D0] rounded-lg bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0038BC]/20 focus:border-[#0038BC]";
-  const SEL =
-    "w-full px-3 py-2 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#0038BC]/20 focus:border-[#0038BC]";
 
   return (
     <div className="space-y-5">
@@ -117,9 +78,9 @@ export function TasksListView() {
           ].map(({ label, id, val, set, opts }) => (
             <div key={id} className="flex items-center gap-2">
               <label htmlFor={id} className="text-xs text-slate-500">{label}</label>
-              <select id={id} value={val} onChange={(e) => set(e.target.value)} className={selectCls}>
+              <Select id={id} value={val} onChange={(e) => set(e.target.value)} className={selectCls}>
                 {opts.map((o) => <option key={o}>{o}</option>)}
-              </select>
+              </Select>
             </div>
           ))}
         </div>
@@ -181,118 +142,21 @@ export function TasksListView() {
       {/* New task slide panel */}
       <SlidePanel
         isOpen={isPanelOpen}
-        onClose={() => { setIsPanelOpen(false); resetForm(); }}
+        onClose={() => setIsPanelOpen(false)}
         title="New task"
-        description={
-          selectedProject
-            ? `Creating task in "${selectedProject.name}"`
-            : "Fill in the details below to create a task."
-        }
+        description="Fill in the details below to create a task."
         size="md"
       >
-        <form onSubmit={handleCreate} className="space-y-4">
-          <Alert type="error" message={createTaskError} />
-
-          {/* Project selector — first so the subtitle updates */}
-          <div>
-            <label className="block text-sm font-medium text-[#3D3D3D] mb-1">Project *</label>
-            <select
-              value={taskProjectId}
-              onChange={(e) => setTaskProjectId(e.target.value)}
-              className={SEL}
-            >
-              <option value="" disabled>Select a project…</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-            {!projLoading && projects.length === 0 && (
-              <p className="text-xs text-red-600 mt-1">No projects found — create one first.</p>
-            )}
-          </div>
-
-          <Input
-            label="Task title *"
-            placeholder="e.g. Set up API proxy"
-            value={taskTitle}
-            onChange={(e: any) => setTaskTitle(e.target.value)}
-            required
-          />
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-medium text-[#3D3D3D] mb-1">Category</label>
-              <select value={taskCategory} onChange={(e) => setTaskCategory(e.target.value)} className={SEL}>
-                {["Development", "Design", "QA", "Management", "Billing", "Others"].map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-[#3D3D3D] mb-1">Priority</label>
-              <select value={taskPriority} onChange={(e) => setTaskPriority(e.target.value)} className={SEL}>
-                {["Low", "Medium", "High", "Critical"].map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-sm font-medium text-[#3D3D3D] mb-1">Status</label>
-              <select value={taskStatus} onChange={(e) => setTaskStatus(e.target.value)} className={SEL}>
-                {["To Do", "In Progress", "Review", "Done"].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-            <Input
-              label="Due date *"
-              type="date"
-              value={taskDueDate}
-              onChange={(e: any) => setTaskDueDate(e.target.value)}
-              required
-            />
-            <Input
-              label="Est. hours"
-              type="number"
-              min="0.5"
-              step="0.5"
-              value={taskEstHours}
-              onChange={(e: any) => setTaskEstHours(e.target.value)}
-            />
-          </div>
-
-          {/* Rich text description — same editor as Project Details */}
-          <div>
-            <label className="block text-sm font-medium text-[#3D3D3D] mb-1">Description</label>
-            <MarkdownEditor
-              value={taskDescription}
-              onChange={setTaskDescription}
-              placeholder="Describe what needs to be done, acceptance criteria, links…"
-              projectId={taskProjectId || undefined}
-            />
-          </div>
-
-          <div className="flex justify-end gap-3 pt-2 border-t border-[#E8E8E8]">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => { setIsPanelOpen(false); resetForm(); }}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              isLoading={isCreatingTask}
-              disabled={projects.length === 0}
-            >
-              Create task
-            </Button>
-          </div>
-        </form>
+        <TaskForm
+          projects={projects}
+          defaultDueDate={new Date().toISOString().split("T")[0]}
+          onCancel={() => setIsPanelOpen(false)}
+          onSubmit={async (payload) => {
+            await createTask({ ...payload });
+            setIsPanelOpen(false);
+            refreshTasks();
+          }}
+        />
       </SlidePanel>
     </div>
   );
