@@ -670,7 +670,6 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
                 <Select value={task.status} onChange={(e) => changeStatus(e.target.value)}>
                   {["To Do", "In Progress", "Review", "Done"].map((s) => <option key={s}>{s}</option>)}
                 </Select>
-                <ChevronDown className="w-3.5 h-3.5 text-[#A0A0A0] absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
               </div>
             </div>
             <div>
@@ -679,7 +678,6 @@ export function TaskDetailsView({ taskId }: { taskId: string }) {
                 <Select value={task.priority} onChange={(e) => changePriority(e.target.value)}>
                   {["Low", "Medium", "High", "Critical"].map((p) => <option key={p}>{p}</option>)}
                 </Select>
-                <ChevronDown className="w-3.5 h-3.5 text-[#A0A0A0] absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
               </div>
             </div>
             <button

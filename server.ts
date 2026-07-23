@@ -291,6 +291,27 @@ async function buildApp() {
     return false;
   };
 
+  // Loads req.params.id as a project, 404s if missing, 403s if `check` fails.
+  // Attaches the loaded project to req.project so handlers don't re-fetch it.
+  function requireProject(
+    check: (caller: any, project: any) => boolean,
+    forbiddenMsg = "You don't have access to this project."
+  ) {
+    return async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const project = await dbStore.getProjectById(req.params.id);
+      if (!project) {
+        res.status(404).json({ error: "Project not found." });
+        return;
+      }
+      if (!check((req as any).user, project)) {
+        res.status(403).json({ error: forbiddenMsg });
+        return;
+      }
+      (req as any).project = project;
+      next();
+    };
+  }
+
   // --- API ROUTES ---
 
   // ─── Auth ─────
@@ -642,18 +663,8 @@ async function buildApp() {
     res.json(visible);
   });
 
-  app.get("/api/projects/:id", authenticateUser, async (req, res) => {
-    const caller = (req as any).user;
-    const project = await dbStore.getProjectById(req.params.id);
-    if (!project) {
-      res.status(404).json({ error: "Project not found." });
-      return;
-    }
-    if (!isMemberOrManager(caller, project)) {
-      res.status(403).json({ error: "You don't have access to this project." });
-      return;
-    }
-    res.json(project);
+  app.get("/api/projects/:id", authenticateUser, requireProject(isMemberOrManager), async (req, res) => {
+    res.json((req as any).project);
   });
 
   app.post("/api/projects", authenticateUser, async (req, res) => {
@@ -716,66 +727,43 @@ async function buildApp() {
     res.status(201).json(project);
   });
 
-  app.put("/api/projects/:id", authenticateUser, async (req, res) => {
-    const caller = (req as any).user;
-    const project = await dbStore.getProjectById(req.params.id);
-    if (!project) {
-      res.status(404).json({ error: "Project not found" });
-      return;
-    }
+  app.put("/api/projects/:id", authenticateUser,
+    requireProject(canManageProjectSettings, "You don't have permission to edit this project."),
+    async (req, res) => {
+      const caller = (req as any).user;
+      const project = (req as any).project;
 
-    if (!canManageProjectSettings(caller, project)) {
-      res.status(403).json({ error: "You don't have permission to edit this project." });
-      return;
-    }
+      if (
+        req.body.coverImageUrl &&
+        project.coverImageUrl &&
+        req.body.coverImageUrl !== project.coverImageUrl &&
+        project.coverImageUrl.includes(`/${CLOUDINARY_FOLDER}/`)
+      ) {
+        await deleteFromCloudinary(project.coverImageUrl);
+      }
 
-    if (
-      req.body.coverImageUrl &&
-      project.coverImageUrl &&
-      req.body.coverImageUrl !== project.coverImageUrl &&
-      project.coverImageUrl.includes(`/${CLOUDINARY_FOLDER}/`)
-    ) {
-      await deleteFromCloudinary(project.coverImageUrl);
-    }
+      const updated = await dbStore.updateProject(req.params.id, req.body);
+      if (updated) {
+        await dbStore.createActivity(req.params.id, caller.id, caller.name, "project_updated", `Updated project settings / details`);
+      }
+      res.json(updated);
+    });
 
-    const updated = await dbStore.updateProject(req.params.id, req.body);
-    if (updated) {
-      await dbStore.createActivity(req.params.id, caller.id, caller.name, "project_updated", `Updated project settings / details`);
-    }
-    res.json(updated);
-  });
+  app.delete("/api/projects/:id", authenticateUser,
+    requireProject(canManageProjectSettings, "You don't have permission to delete this project."),
+    async (req, res) => {
+      const caller = (req as any).user;
+      const project = (req as any).project;
 
-  app.delete("/api/projects/:id", authenticateUser, async (req, res) => {
-    const caller = (req as any).user;
-    const project = await dbStore.getProjectById(req.params.id);
-    if (!project) {
-      res.status(404).json({ error: "Project not found" });
-      return;
-    }
-
-    if (!canManageProjectSettings(caller, project)) {
-      res.status(403).json({ error: "You don't have permission to delete this project." });
-      return;
-    }
-
-    await dbStore.deleteProject(req.params.id);
-    await dbStore.createActivity(req.params.id, caller.id, caller.name, "project_trashed", `Moved project "${project.name}" to Trash box`);
-    res.json({ success: true, message: "Project and tasks sheets moved to Trash box (will be deleted permanently in 15 days)." });
-  });
+      await dbStore.deleteProject(req.params.id);
+      await dbStore.createActivity(req.params.id, caller.id, caller.name, "project_trashed", `Moved project "${project.name}" to Trash box`);
+      res.json({ success: true, message: "Project and tasks sheets moved to Trash box (will be deleted permanently in 15 days)." });
+    });
 
   // Mentions autocomplete
-  app.get("/api/projects/:id/mentionable", authenticateUser, async (req, res) => {
-    const caller = (req as any).user;
+  app.get("/api/projects/:id/mentionable", authenticateUser, requireProject(isMemberOrManager), async (req, res) => {
     const q = (req.query.q || "").toString().toLowerCase();
-    const project = await dbStore.getProjectById(req.params.id);
-    if (!project) {
-      res.status(404).json({ error: "Project not found" });
-      return;
-    }
-    if (!isMemberOrManager(caller, project)) {
-      res.status(403).json({ error: "You don't have access to this project." });
-      return;
-    }
+    const project = (req as any).project;
 
     const allUsers = (await dbStore.getUsers()).filter(u => u.status === UserStatus.APPROVED);
     const projectUsers = allUsers.filter(u => project.members.includes(u.id));
@@ -794,45 +782,37 @@ async function buildApp() {
   });
 
   // CSV Hour Tracking Export
-  app.get("/api/projects/:id/hours/export", authenticateUser, async (req, res) => {
-    const caller = (req as any).user;
-    const project = await dbStore.getProjectById(req.params.id);
-    if (!project) {
-      res.status(404).json({ error: "Project not found" });
-      return;
-    }
+  app.get("/api/projects/:id/hours/export", authenticateUser,
+    requireProject(canManageProjectSettings, "You don't have permission to export this project's hours."),
+    async (req, res) => {
+      const project = (req as any).project;
 
-    if (!canManageProjectSettings(caller, project)) {
-      res.status(403).json({ error: "You don't have permission to export this project's hours." });
-      return;
-    }
+      const tasks = await dbStore.getTasks(project.id);
+      const users = await dbStore.getUsers();
 
-    const tasks = await dbStore.getTasks(project.id);
-    const users = await dbStore.getUsers();
+      let csvContent = "Task Title,Category,Worker,Hours,Manual/Tracked,Logged At,Note\n";
 
-    let csvContent = "Task Title,Category,Worker,Hours,Manual/Tracked,Logged At,Note\n";
-
-    tasks.forEach(task => {
-      task.timeLogs.forEach(log => {
-        const worker = users.find(u => u.id === log.userId)?.name || "Unknown";
-        const loggedDate = log.createdAt ? log.createdAt.split("T")[0] : "";
-        const trackingType = log.startTime ? "Tracked Interval" : "Manual";
-        csvContent += [
-          csvField(task.title),
-          csvField(task.category),
-          csvField(worker),
-          csvField(String(log.hours)),
-          csvField(trackingType),
-          csvField(loggedDate),
-          csvField(log.note || ""),
-        ].join(",") + "\n";
+      tasks.forEach(task => {
+        task.timeLogs.forEach(log => {
+          const worker = users.find(u => u.id === log.userId)?.name || "Unknown";
+          const loggedDate = log.createdAt ? log.createdAt.split("T")[0] : "";
+          const trackingType = log.startTime ? "Tracked Interval" : "Manual";
+          csvContent += [
+            csvField(task.title),
+            csvField(task.category),
+            csvField(worker),
+            csvField(String(log.hours)),
+            csvField(trackingType),
+            csvField(loggedDate),
+            csvField(log.note || ""),
+          ].join(",") + "\n";
+        });
       });
-    });
 
-    res.setHeader("Content-Type", "text/csv");
-    res.setHeader("Content-Disposition", `attachment; filename=project_${project.id}_hours.csv`);
-    res.status(200).send(csvContent);
-  });
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", `attachment; filename=project_${project.id}_hours.csv`);
+      res.status(200).send(csvContent);
+    });
 
   // ─── Tasks ───────────────────────────────────────────────────────────────────
   function getPagination(query: any) {
@@ -1393,21 +1373,6 @@ async function buildApp() {
     res.json(updated);
   });
 
-  app.put("/api/comments/:id/resolved", authenticateUser, async (req, res) => {
-    const { resolved } = req.body;
-    if (typeof resolved !== "boolean") {
-      res.status(400).json({ error: "A boolean 'resolved' value is required." });
-      return;
-    }
-    const existing = await dbStore.getCommentById(req.params.id);
-    if (!existing) {
-      res.status(404).json({ error: "Comment not found." });
-      return;
-    }
-    const updated = await dbStore.updateComment(req.params.id, existing.content, undefined, resolved);
-    res.json(updated);
-  });
-
   app.delete("/api/comments/:id", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
     const existing = await dbStore.getCommentById(req.params.id);
@@ -1677,17 +1642,7 @@ async function buildApp() {
   });
 
   // ─── Activities ────
-  app.get("/api/projects/:id/activities", authenticateUser, async (req, res) => {
-    const caller = (req as any).user;
-    const project = await dbStore.getProjectById(req.params.id);
-    if (!project) {
-      res.status(404).json({ error: "Project not found." });
-      return;
-    }
-    if (!isMemberOrManager(caller, project)) {
-      res.status(403).json({ error: "You don't have access to this project." });
-      return;
-    }
+  app.get("/api/projects/:id/activities", authenticateUser, requireProject(isMemberOrManager), async (req, res) => {
     try {
       const activities = await dbStore.getActivities(req.params.id);
       res.json(activities);

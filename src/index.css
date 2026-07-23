@@ -142,63 +142,62 @@ body {
   outline-offset: 2px;
 }
 
-
 .react-datepicker-popper {
   z-index: 9999 !important;
 }
- 
+
 .react-datepicker {
   font-family: "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  border: 1px solid #E8E8E8;
+  border: 1px solid #e8e8e8;
   border-radius: 16px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
   overflow: hidden;
 }
- 
+
 .react-datepicker__header {
   background: #fff;
-  border-bottom: 1px solid #E8E8E8;
+  border-bottom: 1px solid #e8e8e8;
   padding: 14px 14px 8px;
 }
- 
+
 .react-datepicker__current-month,
 .react-datepicker-time__header {
   font-size: 14px;
   font-weight: 600;
   color: #111111;
 }
- 
+
 .react-datepicker__navigation {
   top: 14px;
 }
- 
+
 .react-datepicker__navigation-icon::before {
   border-color: #525252;
   border-width: 2px 2px 0 0;
   width: 7px;
   height: 7px;
 }
- 
+
 .react-datepicker__navigation:hover .react-datepicker__navigation-icon::before {
-  border-color: #0038BC;
+  border-color: #0038bc;
 }
- 
+
 .react-datepicker__day-names {
   margin: 4px 0 0;
 }
- 
+
 .react-datepicker__day-name {
-  color: #A0A0A0;
+  color: #a0a0a0;
   font-size: 12px;
   font-weight: 500;
   width: 36px;
   line-height: 32px;
 }
- 
+
 .react-datepicker__month {
   margin: 6px 8px 8px;
 }
- 
+
 .react-datepicker__day {
   width: 36px;
   height: 36px;
@@ -208,61 +207,61 @@ body {
   color: #111111;
   font-weight: 400;
 }
- 
+
 .react-datepicker__day:hover {
   background: #e8edfb;
   border-radius: 50%;
-  color: #0038BC;
+  color: #0038bc;
 }
- 
+
 .react-datepicker__day--selected,
 .react-datepicker__day--range-start,
 .react-datepicker__day--range-end {
-  background: #0038BC !important;
+  background: #0038bc !important;
   color: #fff !important;
   border-radius: 50% !important;
   font-weight: 600;
 }
- 
+
 .react-datepicker__day--in-range {
   background: #e8edfb;
   border-radius: 0;
-  color: #0038BC;
+  color: #0038bc;
 }
- 
+
 .react-datepicker__day--range-start {
   border-radius: 50% 0 0 50% !important;
 }
- 
+
 .react-datepicker__day--range-end {
   border-radius: 0 50% 50% 0 !important;
 }
- 
+
 .react-datepicker__day--range-start.react-datepicker__day--range-end {
   border-radius: 50% !important;
 }
- 
+
 .react-datepicker__day--today {
   font-weight: 700;
-  border: 2px solid #0038BC;
+  border: 2px solid #0038bc;
   line-height: 32px;
 }
- 
+
 .react-datepicker__day--outside-month {
-  color: #D0D0D0;
+  color: #d0d0d0;
 }
- 
+
 .react-datepicker__day--disabled {
-  color: #D0D0D0 !important;
+  color: #d0d0d0 !important;
   cursor: not-allowed;
 }
- 
+
 /* Time picker list */
 .react-datepicker__time-container {
   width: 120px;
-  border-left: 1px solid #E8E8E8;
+  border-left: 1px solid #e8e8e8;
 }
- 
+
 .react-datepicker__time-list-item {
   font-size: 13px;
   color: #525252;
@@ -275,35 +274,35 @@ body {
   margin: 0 6px;
   padding: 0 !important;
 }
- 
+
 .react-datepicker__time-list-item:hover {
   background: #e8edfb !important;
-  color: #0038BC !important;
+  color: #0038bc !important;
 }
- 
+
 .react-datepicker__time-list-item--selected {
-  background: #0038BC !important;
+  background: #0038bc !important;
   color: #fff !important;
   font-weight: 600;
   border-radius: 8px;
 }
- 
+
 .react-datepicker__time-box {
   width: 120px !important;
 }
- 
+
 .react-datepicker__time-list {
   height: 220px !important;
 }
- 
+
 /* popper arrow hide */
 .react-datepicker__triangle {
   display: none !important;
 }
- 
+
 /* Clear button */
 .react-datepicker__close-icon::after {
-  background: #A0A0A0;
+  background: #a0a0a0;
   width: 16px;
   height: 16px;
   font-size: 12px;
@@ -311,4 +310,37 @@ body {
 }
 .react-datepicker__close-icon:hover::after {
   background: #525252;
+}
+
+select:focus,
+select:active,
+input:focus,
+input:active,
+textarea:focus,
+textarea:active,
+button:focus,
+button:active,
+a:focus,
+a:active,
+*:focus,
+*:active {
+  outline: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+  transition: none !important;
+}
+
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  border-width: 1px !important;
+  border-color: #0d6dfdc2 !important;
+
+  box-shadow: 0 0 0 3px rgba(13, 110, 253, 0.15) !important;
+
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }

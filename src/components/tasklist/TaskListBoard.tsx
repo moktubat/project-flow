@@ -16,6 +16,7 @@ import {
     BOARD_STATUSES,
 } from "../../hooks/useDragDropBoard.js";
 import { BoardWrapper } from "../board/BoardWrapper.js";
+import { PRIORITY_STYLES } from "@/src/lib/badge-styles.js";
 
 interface TaskListBoardProps {
     tasks: Task[];
@@ -28,13 +29,6 @@ const STATUS_STYLES: Record<string, { dot: string; text: string; bg: string }> =
     "In Progress": { dot: "bg-[#0038BC]", text: "text-[#0038BC]", bg: "bg-[#e8edfb]/40" },
     "Review": { dot: "bg-[#EF8F00]", text: "text-[#9a5b00]", bg: "bg-[#fef3dc]/40" },
     "Done": { dot: "bg-green-500", text: "text-green-700", bg: "bg-green-50/40" },
-};
-
-const PRIORITY_STYLES: Record<string, string> = {
-    Low: "bg-[#F4F4F4] text-[#737373]",
-    Medium: "bg-[#fef3dc] text-[#9a5b00]",
-    High: "bg-orange-50 text-orange-700",
-    Critical: "bg-red-50 text-red-700",
 };
 
 function TaskListRow({
@@ -89,7 +83,7 @@ function TaskListRow({
                 <p className="text-sm font-medium text-[#111111] truncate group-hover:text-[#0038BC] transition-colors">
                     {task.title}
                 </p>
-                <div className="flex items-center gap-3 text-xs text-[#737373] mt-0.5">
+                <div className="flex items-center gap-3 text-xs text-slate-500 mt-0.5">
                     <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{task.dueDate}</span>
                     <span className="flex items-center gap-1"><Clock className="w-3 h-3" />{logged}h / {task.estimatedHours}h</span>
                     {task.dependencies && task.dependencies.length > 0 && (
@@ -98,7 +92,7 @@ function TaskListRow({
                 </div>
             </button>
 
-            <span className="hidden sm:inline-flex text-xs px-2 py-0.5 rounded-md font-medium shrink-0 bg-[#F4F4F4] text-[#737373]">
+            <span className="hidden sm:inline-flex text-xs px-2 py-0.5 rounded-md font-medium shrink-0 bg-[#F4F4F4] text-slate-500">
                 {task.category}
             </span>
 
@@ -110,11 +104,11 @@ function TaskListRow({
                 {task.assignees.length > 0 ? (
                     task.assignees.slice(0, 3).map((a, i) =>
                         a.userId ? (
-                            <div key={i} title={getUserName(a.userId)} className="w-6 h-6 rounded-full bg-[#e8edfb] border-2 border-white text-[#0038BC] text-xs font-medium flex items-center justify-center">
+                            <div key={i} title={getUserName(a.userId)} className="w-6 h-6 rounded-full bg-primary-light border-2 border-white text-[#0038BC] text-xs font-medium flex items-center justify-center">
                                 {getUserInitial(a.userId)}
                             </div>
                         ) : (
-                            <div key={i} title="Team" className="w-6 h-6 rounded-full bg-[#fef3dc] border-2 border-white text-[#EF8F00] text-xs font-medium flex items-center justify-center">T</div>
+                            <div key={i} title="Team" className="w-6 h-6 rounded-full bg-accent-light border-2 border-white text-[#EF8F00] text-xs font-medium flex items-center justify-center">T</div>
                         )
                     )
                 ) : (
@@ -152,7 +146,7 @@ function TaskListSection({
                     <span className={`w-2 h-2 rounded-full ${style.dot}`} />
                     <span className={`text-sm font-semibold ${style.text}`}>{status}</span>
                 </div>
-                <span className="text-xs text-[#737373] bg-[#EEEEEE] px-2 py-0.5 rounded-full font-medium">{tasks.length}</span>
+                <span className="text-xs text-slate-500 bg-[#EEEEEE] px-2 py-0.5 rounded-full font-medium">{tasks.length}</span>
             </div>
 
             <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
@@ -160,7 +154,7 @@ function TaskListSection({
                     {tasks.map((t) => <TaskListRow key={t.id} task={t} users={users} />)}
 
                     {tasks.length === 0 && (
-                        <div className={`h-16 border-2 border-dashed rounded-lg flex items-center justify-center transition-colors duration-150 ${isOver ? "border-[#0038BC] bg-[#e8edfb]/20" : "border-[#D0D0D0]"}`}>
+                        <div className={`h-16 border-2 border-dashed rounded-lg flex items-center justify-center transition-colors duration-150 ${isOver ? "border-[#0038BC] bg-primary-light/20" : "border-[#D0D0D0]"}`}>
                             <span className="text-xs text-[#A0A0A0]">{isOver ? "Release to drop here" : "Drop here"}</span>
                         </div>
                     )}
