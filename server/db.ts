@@ -136,7 +136,7 @@ mongoose.connection.on("error", (err: any) => {
 async function connectMongo(): Promise<void> {
   try {
     await mongoose.connect(MONGODB_URI as string, {
-      serverSelectionTimeoutMS: 8000,
+      serverSelectionTimeoutMS: 15000, // was 8000 — give cold starts more room
       socketTimeoutMS: 20000,
       maxPoolSize: 10,
     });
@@ -146,8 +146,16 @@ async function connectMongo(): Promise<void> {
     isMongoConnected = false;
     lastMongoAttemptFailedAt = Date.now();
     console.error("[MONGO CONNECTION ERROR] Failed to connect to MongoDB:", err.message);
-    console.log("[DATABASES] Temporarily using server/store.json local storage fallback engine.");
-    startJsonFallbackGcOnce();
+    // On Vercel, /tmp is ephemeral and NOT shared across invocations/containers.
+    // Silently falling back to it for session storage causes users to get
+    // logged out at random — the session written on one container can't be
+    // read by the next. Only allow the JSON fallback when we're not on Vercel.
+    if (!process.env.VERCEL) {
+      console.log("[DATABASES] Temporarily using server/store.json local storage fallback engine.");
+      startJsonFallbackGcOnce();
+    } else {
+      console.error("[DATABASES] Running on Vercel with MongoDB unreachable — refusing ephemeral JSON fallback to avoid session loss. Requests will retry Mongo.");
+    }
   } finally {
     mongoConnectPromise = null;
   }

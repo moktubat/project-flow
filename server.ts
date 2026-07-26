@@ -33,8 +33,52 @@ for (const key of REQUIRED_ENV_VARS) {
   }
 }
 
+// ─── Global constants ────────
+const APP_URL = process.env.APP_URL!;
+
+// ─── Utility helpers ────────
+function genRouteId(prefix: string, bytes = 8): string {
+  return `${prefix}_${crypto.randomBytes(bytes).toString("hex")}`;
+}
+
+function notify(
+  userId: string,
+  type: string,
+  message: string,
+  projectId?: string
+) {
+  return dbStore.createNotification(userId, type, message, projectId);
+}
+
+async function sendMail(
+  user: { name: string; email?: string } | null | undefined,
+  subject: string,
+  heading: string,
+  message: string,
+  metaDetails?: { label: string; value: string }[],
+  actionLabel = "Open Workspace",
+  actionUrl = APP_URL
+) {
+  if (!user?.email) return;
+
+  try {
+    await deliverFormattedNotification({
+      recipientName: user.name,
+      recipientEmail: user.email,
+      subject,
+      heading,
+      message,
+      actionLabel,
+      actionUrl,
+      metaDetails,
+    });
+  } catch (e) {
+    console.error(`[EMAIL] "${subject}" failed:`, e);
+  }
+}
+
 const BCRYPT_ROUNDS = 12;
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const CLOUDINARY_FOLDER = "projectflow_workspace";
 
 // SETUP_TOKEN guard.
@@ -47,14 +91,16 @@ if (!SETUP_TOKEN) {
 }
 
 // CORS allowlist — comma-separated origins in env, falls back to APP_URL.
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || process.env.APP_URL || "http://localhost:3000")
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || APP_URL)
   .split(",")
   .map((s) => s.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 
 if (process.env.NODE_ENV !== "production") {
   ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000"]
-    .forEach((o) => { if (!ALLOWED_ORIGINS.includes(o)) ALLOWED_ORIGINS.push(o); });
+    .forEach((o) => {
+      if (!ALLOWED_ORIGINS.includes(o)) ALLOWED_ORIGINS.push(o);
+    });
 }
 
 // ─── Password hashing ──────
@@ -99,6 +145,22 @@ function csvField(value: string): string {
   let v = String(value ?? "");
   if (/^[=+\-@]/.test(v)) v = "'" + v;
   return `"${v.replace(/"/g, '""')}"`;
+}
+
+type AsyncRouteHandler = (
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) => Promise<any>;
+
+function asyncHandler(fn: AsyncRouteHandler) {
+  return (
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
 }
 
 // ─── Garbage Collection ────
@@ -315,7 +377,7 @@ async function buildApp() {
   // --- API ROUTES ---
 
   // ─── Auth ─────
-  app.post("/api/auth/register", authLimiter, async (req, res) => {
+  app.post("/api/auth/register", authLimiter, asyncHandler(async (req, res) => {
     const { name, username, email, password, isInvitation, inviteToken, role, teamId } = req.body;
     if (!name || !username || !email || !password) {
       res.status(400).json({ error: "All fields are required." });
@@ -405,9 +467,9 @@ async function buildApp() {
         status: user.status,
       },
     });
-  });
+  }));
 
-  app.post("/api/auth/login", authLimiter, async (req, res) => {
+  app.post("/api/auth/login", authLimiter, asyncHandler(async (req, res) => {
     const { usernameOrEmail, password } = req.body;
     if (!usernameOrEmail || !password) {
       res.status(400).json({ error: "Username/Email and Password are required." });
@@ -440,14 +502,14 @@ async function buildApp() {
       path: "/",
     });
     res.json({ message: "Login successful.", user });
-  });
+  }));
 
-  app.post("/api/auth/logout", authenticateUser, async (req, res) => {
+  app.post("/api/auth/logout", authenticateUser, asyncHandler(async (req, res) => {
     const token = req.cookies?.session_token || req.headers.authorization?.split(" ")[1];
     if (token) await dbStore.deleteSession(token);
     res.clearCookie("session_token");
     res.json({ success: true });
-  });
+  }));
 
   app.post("/api/auth/logout-all", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
@@ -459,7 +521,7 @@ async function buildApp() {
     res.json({ user: (req as any).user });
   });
 
-  app.post("/api/auth/forgot-password", authLimiter, async (req, res) => {
+  app.post("/api/auth/forgot-password", authLimiter, asyncHandler(async (req, res) => {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: "Email is required." });
 
@@ -472,26 +534,22 @@ async function buildApp() {
     const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString(); // 1 hour
     await dbStore.updateUserResetToken(user.id, token, expiry);
 
-    const resetUrl = `${process.env.APP_URL || "http://localhost:3000"}/#/reset-password?token=${token}`;
+    const resetUrl = `${APP_URL}/#/reset-password?token=${token}`;
 
-    try {
-      await deliverFormattedNotification({
-        recipientName: user.name,
-        recipientEmail: user.email,
-        subject: "Password Reset Request",
-        heading: "Reset Your Password",
-        message: "We received a request to reset your password. Click the button below to choose a new password. This link will expire in 1 hour.",
-        actionLabel: "Reset Password",
-        actionUrl: resetUrl,
-      });
-    } catch (e) {
-      console.error("[EMAIL] forgot-password failed:", e);
-    }
+    await sendMail(
+      user,
+      "Password Reset Request",
+      "Reset Your Password",
+      "We received a request to reset your password. Click the button below to choose a new password. This link will expire in 1 hour.",
+      undefined,
+      "Reset Password",
+      resetUrl
+    );
 
     res.json({ success: true, message: "If an account with that email exists, a reset link has been sent." });
-  });
+  }));
 
-  app.post("/api/auth/reset-password", authLimiter, async (req, res) => {
+  app.post("/api/auth/reset-password", authLimiter, asyncHandler(async (req, res) => {
     const { token, newPassword } = req.body;
     if (!token || !newPassword) return res.status(400).json({ error: "Token and new password are required." });
     if (typeof newPassword !== "string" || newPassword.length < 8) {
@@ -509,10 +567,10 @@ async function buildApp() {
     await dbStore.deleteSessionsForUser(user.id); // Invalidate all active sessions
 
     res.json({ success: true, message: "Password has been reset successfully. You can now log in with your new password." });
-  });
+  }));
 
   // ─── Users ─────
-  app.get("/api/users", authenticateUser, async (req, res) => {
+  app.get("/api/users", authenticateUser, asyncHandler(async (req, res) => {
     const { page, limit, skip } = getPagination(req.query);
     const allUsers = await dbStore.getUsers();
     const paginated = allUsers.slice(skip, skip + limit);
@@ -520,9 +578,9 @@ async function buildApp() {
       data: paginated.map(u => ({ id: u.id, name: u.name, username: u.username, email: u.email, role: u.role, status: u.status, teamId: u.teamId, createdAt: u.createdAt })),
       pagination: { page, limit, total: allUsers.length, totalPages: Math.ceil(allUsers.length / limit) }
     });
-  });
+  }));
 
-  app.put("/api/users/:id/status", authenticateUser, async (req, res) => {
+  app.put("/api/users/:id/status", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isManagerRole(caller.role)) {
       res.status(403).json({ error: "Only Admins or Project Managers can approve accounts." });
@@ -534,39 +592,32 @@ async function buildApp() {
       return;
     }
     const updated = await dbStore.updateUserStatus(req.params.id, status);
+
     if (!updated) {
       res.status(404).json({ error: "User not found." });
       return;
     }
-    await dbStore.createNotification(
+    await notify(
       req.params.id,
       "approval",
       `Your account status has been updated to ${status} by ${caller.name}.`
     );
 
-    if (updated.email) {
-      try {
-        await deliverFormattedNotification({
-          recipientName: updated.name,
-          recipientEmail: updated.email,
-          subject: `Workspace Profile Update: ${status}`,
-          heading: `Account Status Update`,
-          message: `Your ProjectFlow portal account registration status has been updated to "${status}" by workspace moderator ${caller.name}.`,
-          actionLabel: "Access Workspace Dashboard",
-          actionUrl: `${process.env.APP_URL || "http://localhost:3000"}`,
-          metaDetails: [
-            { label: "Account Username", value: updated.username },
-            { label: "Profile Status", value: updated.status },
-            { label: "Assigned Work Role", value: updated.role },
-          ],
-        });
-      } catch (e) {
-        console.error("[EMAIL] status-update notification failed:", e);
-      }
-    }
+    await sendMail(
+      updated,
+      `Workspace Profile Update: ${status}`,
+      `Account Status Update`,
+      `Your ProjectFlow portal account registration status has been updated to "${status}" by workspace moderator ${caller.name}.`,
+      [
+        { label: "Account Username", value: updated.username },
+        { label: "Profile Status", value: updated.status },
+        { label: "Assigned Work Role", value: updated.role },
+      ],
+      "Access Workspace Dashboard"
+    );
 
     res.json({ success: true, user: updated });
-  });
+  }));
 
   app.put("/api/users/:id/details", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
@@ -593,7 +644,7 @@ async function buildApp() {
     res.json({ success: true, user: updated });
   });
 
-  app.put("/api/users/:id/role", authenticateUser, async (req, res) => {
+  app.put("/api/users/:id/role", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isAdminRole(caller.role)) {
       res.status(403).json({ error: "Only administrators can assign roles." });
@@ -609,36 +660,28 @@ async function buildApp() {
       res.status(404).json({ error: "User not found." });
       return;
     }
-    await dbStore.createNotification(
+    await notify(
       req.params.id,
       "approval",
       `Your core role has been updated to ${role} by Administrator ${caller.name}.`
     );
 
-    if (updated.email) {
-      try {
-        await deliverFormattedNotification({
-          recipientName: updated.name,
-          recipientEmail: updated.email,
-          subject: `Workspace Promotion: ${role}`,
-          heading: `Assigned Role Elevation`,
-          message: `Your ProjectFlow authority has been elevated to "${role}" by administrator ${caller.name}.`,
-          actionLabel: "Launch Developer Console",
-          actionUrl: `${process.env.APP_URL || "http://localhost:3000"}`,
-          metaDetails: [
-            { label: "Designated Role", value: updated.role },
-            { label: "Promotion Date", value: new Date().toLocaleDateString() },
-          ],
-        });
-      } catch (e) {
-        console.error("[EMAIL] role-update notification failed:", e);
-      }
-    }
+    await sendMail(
+      updated,
+      `Workspace Role Update: ${updated.role}`,
+      "Account Role Update",
+      `Your ProjectFlow portal role has been updated to "${updated.role}" by workspace moderator ${caller.name}.`,
+      [
+        { label: "Account Username", value: updated.username },
+        { label: "Assigned Role", value: updated.role },
+      ],
+      "Access Workspace Dashboard"
+    );
 
     res.json({ success: true, user: updated });
-  });
+  }));
 
-  app.delete("/api/users/:id", authenticateUser, async (req, res) => {
+  app.delete("/api/users/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isAdminRole(caller.role)) {
       return res.status(403).json({ error: "Only administrators can delete users." });
@@ -651,23 +694,23 @@ async function buildApp() {
     if (!deleted) return res.status(404).json({ error: "User not found." });
 
     res.json({ success: true });
-  });
+  }));
 
   // ─── Projects ──────
-  app.get("/api/projects", authenticateUser, async (req, res) => {
+  app.get("/api/projects", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const projects = await dbStore.getProjects();
     const visible = isManagerRole(caller.role)
       ? projects
       : projects.filter((p) => isMemberOrManager(caller, p));
     res.json(visible);
-  });
+  }));
 
-  app.get("/api/projects/:id", authenticateUser, requireProject(isMemberOrManager), async (req, res) => {
+  app.get("/api/projects/:id", authenticateUser, requireProject(isMemberOrManager), asyncHandler(async (req, res) => {
     res.json((req as any).project);
-  });
+  }));
 
-  app.post("/api/projects", authenticateUser, async (req, res) => {
+  app.post("/api/projects", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { name, richTextDescription, priority, startDate, endDate, coverImageUrl, tags, members } = req.body;
     if (!name) {
@@ -699,37 +742,28 @@ async function buildApp() {
 
     for (const mId of project.members) {
       if (mId !== caller.id) {
-        await dbStore.createNotification(mId, "assignment", `You have been added to the project: ${project.name}`, project.id);
+        await notify(mId, "assignment", `You have been added to the project: ${project.name}`, project.id);
         const memberUser = await dbStore.getUserById(mId);
-        if (memberUser && memberUser.email) {
-          try {
-            await deliverFormattedNotification({
-              recipientName: memberUser.name,
-              recipientEmail: memberUser.email,
-              subject: `Project Assignment Invitation: ${project.name}`,
-              heading: `Added to New Project Board`,
-              message: `You have been added as a core project member / engineer under the team board "${project.name}".`,
-              actionLabel: "Access Project Board",
-              actionUrl: `${process.env.APP_URL || "http://localhost:3000"}`,
-              metaDetails: [
-                { label: "Project Title", value: project.name },
-                { label: "Strategic Priority", value: project.priority },
-                { label: "Target Timeline", value: `${project.startDate} to ${project.endDate}` },
-              ],
-            });
-          } catch (e) {
-            console.error("[EMAIL] project-assignment notification failed:", e);
-          }
-        }
+        await sendMail(
+          memberUser,
+          `Project Invitation: ${project.name}`,
+          "You've Been Added To A Project",
+          `${caller.name} added you to project "${project.name}".`,
+          [
+            { label: "Project", value: project.name },
+            { label: "Added By", value: caller.name },
+          ],
+          "Open Project Workspace"
+        );
       }
     }
 
     res.status(201).json(project);
-  });
+  }));
 
   app.put("/api/projects/:id", authenticateUser,
     requireProject(canManageProjectSettings, "You don't have permission to edit this project."),
-    async (req, res) => {
+    asyncHandler(async (req, res) => {
       const caller = (req as any).user;
       const project = (req as any).project;
 
@@ -747,18 +781,18 @@ async function buildApp() {
         await dbStore.createActivity(req.params.id, caller.id, caller.name, "project_updated", `Updated project settings / details`);
       }
       res.json(updated);
-    });
+    }));
 
   app.delete("/api/projects/:id", authenticateUser,
     requireProject(canManageProjectSettings, "You don't have permission to delete this project."),
-    async (req, res) => {
+    asyncHandler(async (req, res) => {
       const caller = (req as any).user;
       const project = (req as any).project;
 
       await dbStore.deleteProject(req.params.id);
       await dbStore.createActivity(req.params.id, caller.id, caller.name, "project_trashed", `Moved project "${project.name}" to Trash box`);
       res.json({ success: true, message: "Project and tasks sheets moved to Trash box (will be deleted permanently in 15 days)." });
-    });
+    }));
 
   // Mentions autocomplete
   app.get("/api/projects/:id/mentionable", authenticateUser, requireProject(isMemberOrManager), async (req, res) => {
@@ -837,7 +871,7 @@ async function buildApp() {
     }
   }
 
-  app.get("/api/tasks", authenticateUser, async (req, res) => {
+  app.get("/api/tasks", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { projectId } = req.query;
     if (projectId) {
@@ -863,7 +897,7 @@ async function buildApp() {
       data: paginated.map(t => ({ ...t, projectName: projectMap[t.projectId]?.name ?? "Unknown Project" })),
       pagination: { page, limit, total: visibleTasks.length, totalPages: Math.ceil(visibleTasks.length / limit) }
     });
-  });
+  }));
 
   app.get("/api/tasks/:id", authenticateUser, async (req, res) => {
     const caller = (req as any).user;
@@ -880,7 +914,7 @@ async function buildApp() {
     res.json({ ...task, projectName: proj.name });
   });
 
-  app.post("/api/tasks", authenticateUser, async (req, res) => {
+  app.post("/api/tasks", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { projectId, title, richTextDesc, status, priority, category, dueDate, estimatedHours, assignees, dependencies } = req.body;
     if (!projectId || !title || !category || !dueDate) {
@@ -920,13 +954,25 @@ async function buildApp() {
         if (!dep || typeof dep !== "object") continue;
         const note = typeof dep.note === "string" ? dep.note.slice(0, 280) : undefined;
         if (dep.taskId && validTaskIds.has(dep.taskId)) {
-          cleanDependencies.push({ id: "dep_" + crypto.randomBytes(6).toString("hex"), taskId: dep.taskId, note });
+          cleanDependencies.push({
+            id: genRouteId("dep"),
+            taskId: dep.taskId,
+            note
+          });
         } else if (dep.userId) {
           const u = await dbStore.getUserById(dep.userId);
-          if (u) cleanDependencies.push({ id: "dep_" + crypto.randomBytes(6).toString("hex"), userId: u.id, note });
+          if (u) cleanDependencies.push({
+            id: genRouteId("dep"),
+            userId: u.id,
+            note
+          });
         } else if (dep.teamId) {
           const t = await dbStore.getTeamById(dep.teamId);
-          if (t) cleanDependencies.push({ id: "dep_" + crypto.randomBytes(6).toString("hex"), teamId: t.id, note });
+          if (t) cleanDependencies.push({
+            id: genRouteId("dep"),
+            teamId: t.id,
+            note
+          });
         }
       }
     }
@@ -962,59 +1008,58 @@ async function buildApp() {
 
     for (const asn of task.assignees) {
       if (asn.userId) {
-        await dbStore.createNotification(
+        await notify(
           asn.userId,
           "assignment",
           `You have been assigned to task: "${task.title}" in project "${project.name}"`,
           project.id
         );
+
         const memberUser = allUsers.find(u => u.id === asn.userId);
-        if (memberUser && memberUser.email) {
+
+        if (memberUser) {
           emailJobs.push(
-            deliverFormattedNotification({
-              recipientName: memberUser.name,
-              recipientEmail: memberUser.email,
-              subject: `New Task Assignment: ${task.title}`,
-              heading: `You Have Been Assigned a Task`,
-              message: `Hello, you have been assigned to the task "${task.title}" under project "${project.name}".`,
-              actionLabel: "View Assignment Boards",
-              actionUrl: `${process.env.APP_URL || "http://localhost:3000"}`,
-              metaDetails: [
+            sendMail(
+              memberUser,
+              `New Task Assignment: ${task.title}`,
+              "You Have Been Assigned a Task",
+              `Hello, you have been assigned to the task "${task.title}" under project "${project.name}".`,
+              [
                 { label: "Task Work", value: task.title },
                 { label: "Work Category", value: task.category },
                 { label: "Specified Due Date", value: task.dueDate },
                 { label: "Target Workspace Duration", value: `${task.estimatedHours} Hours` },
               ],
-            }).then(() => { }).catch((e) => console.error("[EMAIL] task-assignment notification failed:", e))
+              "View Assignment Boards"
+            )
           );
         }
+
       } else if (asn.teamId) {
         const teamMembers = allUsers.filter(u => u.teamId === asn.teamId);
+
         for (const u of teamMembers) {
-          await dbStore.createNotification(
+          await notify(
             u.id,
             "assignment",
             `Your team has been assigned task: "${task.title}" in "${project.name}"`,
             project.id
           );
-          if (u.email) {
-            emailJobs.push(
-              deliverFormattedNotification({
-                recipientName: u.name,
-                recipientEmail: u.email,
-                subject: `Team Task Assigned: ${task.title}`,
-                heading: `Assigned Squad Task Alert`,
-                message: `Your professional squad has been assigned task item "${task.title}" under project board "${project.name}".`,
-                actionLabel: "Inspect Board Details",
-                actionUrl: `${process.env.APP_URL || "http://localhost:3000"}`,
-                metaDetails: [
-                  { label: "Task Header", value: task.title },
-                  { label: "Squad Allocation", value: "Assigned Squad" },
-                  { label: "Due Date", value: task.dueDate },
-                ],
-              }).then(() => { }).catch((e) => console.error("[EMAIL] team-task notification failed:", e))
-            );
-          }
+
+          emailJobs.push(
+            sendMail(
+              u,
+              `Team Task Assigned: ${task.title}`,
+              "Assigned Squad Task Alert",
+              `Your professional squad has been assigned task item "${task.title}" under project board "${project.name}".`,
+              [
+                { label: "Task Header", value: task.title },
+                { label: "Squad Allocation", value: "Assigned Squad" },
+                { label: "Due Date", value: task.dueDate },
+              ],
+              "Inspect Board Details"
+            )
+          );
         }
       }
     }
@@ -1030,9 +1075,9 @@ async function buildApp() {
     ]);
 
     res.status(201).json(task);
-  });
+  }));
 
-  app.put("/api/tasks/:id", authenticateUser, async (req, res) => {
+  app.put("/api/tasks/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const task = await dbStore.getTaskById(req.params.id);
     if (!task) {
@@ -1122,8 +1167,10 @@ async function buildApp() {
       if (ids.length > 0 && project) {
         const existing = (project as any).recentAssignees || [];
         const merged = [...ids, ...existing.filter((id: string) => !ids.includes(id))].slice(0, 25);
-        await dbStore.updateProject(task.projectId, { recentAssignees: merged } as any);
-        const allUsersForMembership = await dbStore.getUsers();
+        const [, allUsersForMembership] = await Promise.all([
+          dbStore.updateProject(task.projectId, { recentAssignees: merged } as any),
+          dbStore.getUsers(),
+        ]);
         await ensureAssigneesAreMembers(project, patch.assignees, allUsersForMembership);
       }
     }
@@ -1133,31 +1180,54 @@ async function buildApp() {
 
     if (updated) {
       if (originalStatus !== updated.status) {
-        await dbStore.createActivity(updated.projectId, caller.id, caller.name, "task_moved", `Moved task "${updated.title}" from "${originalStatus}" to "${updated.status}"`);
+        await dbStore.createActivity(
+          updated.projectId,
+          caller.id,
+          caller.name,
+          "task_moved",
+          `Moved task "${updated.title}" from "${originalStatus}" to "${updated.status}"`
+        );
 
-        // ─── Notify assignees on every status change (not just → Done) ──────
-        for (const asn of updated.assignees) {
+        const allUsersForNotify = await dbStore.getUsers();
+
+        const notifyJobs = updated.assignees.flatMap((asn) => {
           if (asn.userId && asn.userId !== caller.id) {
-            await dbStore.createNotification(
-              asn.userId,
-              "status_change",
-              `Task "${updated.title}" moved from "${originalStatus}" to "${updated.status}"`,
-              updated.projectId
-            );
-          } else if (asn.teamId) {
-            const teamMembers = await dbStore.getUsers();
-            for (const tu of teamMembers.filter(u => u.teamId === asn.teamId && u.id !== caller.id)) {
-              await dbStore.createNotification(
-                tu.id,
+            return [
+              notify(
+                asn.userId,
                 "status_change",
-                `Task "${updated.title}" (your team) moved from "${originalStatus}" to "${updated.status}"`,
+                `Task "${updated.title}" moved from "${originalStatus}" to "${updated.status}"`,
                 updated.projectId
-              );
-            }
+              ),
+            ];
           }
-        }
+
+          if (asn.teamId) {
+            return allUsersForNotify
+              .filter((u) => u.teamId === asn.teamId && u.id !== caller.id)
+              .map((tu) =>
+                notify(
+                  tu.id,
+                  "status_change",
+                  `Task "${updated.title}" (your team) moved from "${originalStatus}" to "${updated.status}"`,
+                  updated.projectId
+                )
+              );
+          }
+
+          return [];
+        });
+
+        await Promise.all(notifyJobs);
+
       } else {
-        await dbStore.createActivity(updated.projectId, caller.id, caller.name, "task_updated", `Updated task "${updated.title}"`);
+        await dbStore.createActivity(
+          updated.projectId,
+          caller.id,
+          caller.name,
+          "task_updated",
+          `Updated task "${updated.title}"`
+        );
       }
     }
 
@@ -1165,64 +1235,49 @@ async function buildApp() {
       const owner = project ? await dbStore.getUserById(project.ownerId) : null;
 
       if (owner) {
-        await dbStore.createNotification(
+        await notify(
           owner.id,
           "status_change",
           `Task "${updated.title}" has been completed/marked as Done!`,
           project?.id
         );
-        if (owner.email) {
-          try {
-            await deliverFormattedNotification({
-              recipientName: owner.name,
-              recipientEmail: owner.email,
-              subject: `Task Finished Checklist: ${updated.title}`,
-              heading: `Task Completed Successfully`,
-              message: `Good news! Your project task listed under "${updated.title}" in project board "${project?.name}" has been completed/marked as Done.`,
-              actionLabel: "Access Workspace Board",
-              actionUrl: `${process.env.APP_URL || "http://localhost:3000"}`,
-              metaDetails: [
-                { label: "Completed Task name", value: updated.title },
-                { label: "Source Project Board", value: project?.name || "Unknown project" },
-                { label: "Delivery Date", value: new Date().toLocaleDateString() },
-              ],
-            });
-          } catch (e) {
-            console.error("[EMAIL] task-completed (owner) notification failed:", e);
-          }
-        }
+
+        await sendMail(
+          owner,
+          `Task Finished Checklist: ${updated.title}`,
+          "Task Completed Successfully",
+          `Good news! Your project task listed under "${updated.title}" in project board "${project?.name}" has been completed/marked as Done.`,
+          [
+            { label: "Completed Task name", value: updated.title },
+            { label: "Source Project Board", value: project?.name || "Unknown project" },
+            { label: "Delivery Date", value: new Date().toLocaleDateString() },
+          ],
+          "Access Workspace Board"
+        );
       }
 
       for (const asn of updated.assignees) {
         if (asn.userId && asn.userId !== (owner ? owner.id : "")) {
           const assignee = await dbStore.getUserById(asn.userId);
-          if (assignee && assignee.email) {
-            try {
-              await deliverFormattedNotification({
-                recipientName: assignee.name,
-                recipientEmail: assignee.email,
-                subject: `Completed Task Broadcast: ${updated.title}`,
-                heading: `Assigned Task Accomplished`,
-                message: `Your assigned task item "${updated.title}" has been successfully archived as Completed.`,
-                actionLabel: "Revisit Project Dashboard",
-                actionUrl: `${process.env.APP_URL || "http://localhost:3000"}`,
-                metaDetails: [
-                  { label: "Closed task name", value: updated.title },
-                  { label: "Parent Board", value: project?.name || "Unknown project" },
-                ],
-              });
-            } catch (e) {
-              console.error("[EMAIL] task-completed (assignee) notification failed:", e);
-            }
-          }
+          await sendMail(
+            assignee,
+            `Completed Task Broadcast: ${updated.title}`,
+            "Assigned Task Accomplished",
+            `Your assigned task item "${updated.title}" has been successfully archived as Completed.`,
+            [
+              { label: "Closed task name", value: updated.title },
+              { label: "Parent Board", value: project?.name || "Unknown project" },
+            ],
+            "Revisit Project Dashboard"
+          );
         }
       }
     }
 
     res.json(updated);
-  });
+  }));
 
-  app.delete("/api/tasks/:id", authenticateUser, async (req, res) => {
+  app.delete("/api/tasks/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const task = await dbStore.getTaskById(req.params.id);
     if (!task) {
@@ -1239,9 +1294,9 @@ async function buildApp() {
     await dbStore.deleteTask(req.params.id);
     await dbStore.createActivity(task.projectId, caller.id, caller.name, "task_trashed", `Moved task "${task.title}" to Trash box`);
     res.json({ success: true, message: "Task moved to Trash box (will be deleted permanently in 15 days)." });
-  });
+  }));
 
-  app.post("/api/tasks/:id/log-hours", authenticateUser, async (req, res) => {
+  app.post("/api/tasks/:id/log-hours", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { hours, note, startTime, endTime } = req.body;
     if (!hours || Number(hours) <= 0) {
@@ -1264,10 +1319,10 @@ async function buildApp() {
     });
 
     res.status(201).json({ success: true, log });
-  });
+  }));
 
   // ─── Comments ─────
-  app.get("/api/comments", authenticateUser, async (req, res) => {
+  app.get("/api/comments", authenticateUser, asyncHandler(async (req, res) => {
     const { taskId } = req.query;
     if (!taskId) {
       res.status(400).json({ error: "TaskId is required." });
@@ -1275,9 +1330,9 @@ async function buildApp() {
     }
     const comments = await dbStore.getComments(String(taskId));
     res.json(comments);
-  });
+  }));
 
-  app.post("/api/comments", authenticateUser, async (req, res) => {
+  app.post("/api/comments", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { taskId, content, images } = req.body;
     const safeImages = Array.isArray(images) ? images.filter((u: any) => typeof u === "string" && u) : [];
@@ -1310,39 +1365,32 @@ async function buildApp() {
         );
 
         for (const mUser of mentionedUsers) {
-          await dbStore.createNotification(
+          await notify(
             mUser.id,
             "mention",
             `${caller.name} mentioned you in a comment on task "${taskObj.title}"`,
             taskObj.projectId
           );
-          if (mUser.email) {
-            try {
-              await deliverFormattedNotification({
-                recipientName: mUser.name,
-                recipientEmail: mUser.email,
-                subject: `You were mentioned in "${taskObj.title}"`,
-                heading: `New Mention`,
-                message: `${caller.name} mentioned you in a comment: "${strippedContent}..."`,
-                actionLabel: "View Task",
-                actionUrl: `${process.env.APP_URL || "http://localhost:3000"}`,
-                metaDetails: [
-                  { label: "Task", value: taskObj.title },
-                  { label: "Mentioned By", value: caller.name },
-                ],
-              });
-            } catch (e) {
-              console.error("[EMAIL] mention notification failed:", e);
-            }
-          }
+
+          await sendMail(
+            mUser,
+            `You were mentioned in "${taskObj.title}"`,
+            "New Mention",
+            `${caller.name} mentioned you in a comment: "${strippedContent}..."`,
+            [
+              { label: "Task", value: taskObj.title },
+              { label: "Mentioned By", value: caller.name },
+            ],
+            "View Task"
+          );
         }
       }
     }
 
     res.status(201).json(comment);
-  });
+  }));
 
-  app.put("/api/comments/:id", authenticateUser, async (req, res) => {
+  app.put("/api/comments/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { content, images, resolved } = req.body;
 
@@ -1371,9 +1419,9 @@ async function buildApp() {
 
     const updated = await dbStore.updateComment(req.params.id, content || "", safeImages, typeof resolved === "boolean" ? resolved : undefined);
     res.json(updated);
-  });
+  }));
 
-  app.delete("/api/comments/:id", authenticateUser, async (req, res) => {
+  app.delete("/api/comments/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const existing = await dbStore.getCommentById(req.params.id);
     if (!existing) return res.status(404).json({ error: "Comment not found." });
@@ -1382,10 +1430,10 @@ async function buildApp() {
     }
     await dbStore.deleteComment(req.params.id);
     res.json({ success: true });
-  });
+  }));
 
   // ─── Teams ─────
-  app.get("/api/teams", authenticateUser, async (req, res) => {
+  app.get("/api/teams", authenticateUser, asyncHandler(async (req, res) => {
     const teamsList = await dbStore.getTeams();
     const allUsers = await dbStore.getUsers();
     const resolvedTeams = teamsList.map(t => ({
@@ -1393,9 +1441,9 @@ async function buildApp() {
       membersCount: allUsers.filter(u => u.teamId === t.id).length,
     }));
     res.json(resolvedTeams);
-  });
+  }));
 
-  app.post("/api/teams", authenticateUser, async (req, res) => {
+  app.post("/api/teams", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isManagerRole(caller.role)) {
       res.status(403).json({ error: "Only Admins or Project Managers can create teams." });
@@ -1409,9 +1457,9 @@ async function buildApp() {
 
     const team = await dbStore.createTeam(name, description || "", leadId);
     res.status(201).json(team);
-  });
+  }));
 
-  app.put("/api/teams/:id", authenticateUser, async (req, res) => {
+  app.put("/api/teams/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isManagerRole(caller.role)) {
       res.status(403).json({ error: "Access Denied. Only workspace administrators or project managers can edit teams." });
@@ -1432,9 +1480,9 @@ async function buildApp() {
     });
 
     res.json(updated);
-  });
+  }));
 
-  app.delete("/api/teams/:id", authenticateUser, async (req, res) => {
+  app.delete("/api/teams/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isManagerRole(caller.role)) {
       res.status(403).json({ error: "Access Denied. Only workspace administrators or project managers can disband teams." });
@@ -1442,10 +1490,10 @@ async function buildApp() {
     }
     await dbStore.deleteTeam(req.params.id);
     res.json({ success: true });
-  });
+  }));
 
   // ─── Invitations ──────
-  app.get("/api/invitations", authenticateUser, async (req, res) => {
+  app.get("/api/invitations", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isManagerRole(caller.role)) {
       res.status(403).json({ error: "Only Admins or Project Managers can view invitations." });
@@ -1453,9 +1501,9 @@ async function buildApp() {
     }
     const invitations = await dbStore.getInvitations();
     res.json(invitations);
-  });
+  }));
 
-  app.post("/api/invitations", authenticateUser, async (req, res) => {
+  app.post("/api/invitations", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isManagerRole(caller.role)) {
       res.status(403).json({ error: "Only Admins or Project Managers can create invitations." });
@@ -1472,7 +1520,7 @@ async function buildApp() {
         ? Math.floor(usedLimit)
         : 1;
 
-    const id = "inv_" + crypto.randomBytes(9).toString("hex");
+    const id = genRouteId("inv", 9);
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
     const invitation = await dbStore.createInvitation({
@@ -1489,9 +1537,9 @@ async function buildApp() {
     } as any);
 
     res.status(201).json(invitation);
-  });
+  }));
 
-  app.get("/api/invitations/validate/:token", inviteValidateLimiter, async (req, res) => {
+  app.get("/api/invitations/validate/:token", inviteValidateLimiter, asyncHandler(async (req, res) => {
     const invite = await dbStore.getInvitationById(req.params.token);
     if (!invite) {
       res.status(404).json({ valid: false, error: "Invitation not found." });
@@ -1510,9 +1558,9 @@ async function buildApp() {
         email: invite.email,
       },
     });
-  });
+  }));
 
-  app.post("/api/invitations/:id/revoke", authenticateUser, async (req, res) => {
+  app.post("/api/invitations/:id/revoke", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     if (!isManagerRole(caller.role)) {
       res.status(403).json({ error: "Only Admins or Project Managers can revoke invitations." });
@@ -1524,7 +1572,7 @@ async function buildApp() {
       return;
     }
     res.json({ success: true });
-  });
+  }));
 
   // ─── Workspace-level recent assignees (used by New Project member picker) ────
   app.get("/api/workspace/recent-assignees", authenticateUser, async (req, res) => {
@@ -1533,7 +1581,7 @@ async function buildApp() {
   });
 
   // ─── Notifications ────
-  app.get("/api/notifications", authenticateUser, async (req, res) => {
+  app.get("/api/notifications", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { page, limit, skip } = getPagination(req.query);
     const allNotifs = await dbStore.getNotifications(caller.id);
@@ -1542,21 +1590,21 @@ async function buildApp() {
       data: paginated,
       pagination: { page, limit, total: allNotifs.length, totalPages: Math.ceil(allNotifs.length / limit) }
     });
-  });
+  }));
 
-  app.post("/api/notifications/read-all", authenticateUser, async (req, res) => {
+  app.post("/api/notifications/read-all", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     await dbStore.markAllNotificationsAsRead(caller.id);
     res.json({ success: true });
-  });
+  }));
 
-  app.put("/api/notifications/:id/read", authenticateUser, async (req, res) => {
+  app.put("/api/notifications/:id/read", authenticateUser, asyncHandler(async (req, res) => {
     await dbStore.markNotificationAsRead(req.params.id);
     res.json({ success: true });
-  });
+  }));
 
   // ─── Cloudinary File Upload ─────
-  app.post("/api/cloudinary/upload", authenticateUser, async (req, res) => {
+  app.post("/api/cloudinary/upload", authenticateUser, asyncHandler(async (req, res) => {
     const { base64Data, filename, kind } = req.body;
     if (!base64Data || !filename) {
       res.status(400).json({ error: "base64Data and filename parameters are mandatory." });
@@ -1575,18 +1623,18 @@ async function buildApp() {
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed uploading file image." });
     }
-  });
+  }));
 
-  app.post("/api/cloudinary/sign", authenticateUser, async (req, res) => {
+  app.post("/api/cloudinary/sign", authenticateUser, asyncHandler(async (req, res) => {
     const sig = generateUploadSignature(CLOUDINARY_FOLDER);
     if (!sig) {
       res.status(503).json({ error: "Cloudinary is not configured on this server." });
       return;
     }
     res.json({ ...sig, folder: CLOUDINARY_FOLDER });
-  });
+  }));
 
-  app.post("/api/cloudinary/delete", authenticateUser, async (req, res) => {
+  app.post("/api/cloudinary/delete", authenticateUser, asyncHandler(async (req, res) => {
     const { url } = req.body;
     if (!url) {
       res.status(400).json({ error: "url is mandatory to clean up." });
@@ -1603,10 +1651,10 @@ async function buildApp() {
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Cloudinary delete execution error." });
     }
-  });
+  }));
 
   // ─── File Attachments ─────
-  app.post("/api/files/confirm", authenticateUser, async (req, res) => {
+  app.post("/api/files/confirm", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { projectId, name, url, category } = req.body;
     if (!projectId || !name || !url) {
@@ -1626,7 +1674,7 @@ async function buildApp() {
     }
 
     const fileItem = {
-      id: "file_" + crypto.randomBytes(8).toString("hex"),
+      id: genRouteId("file"),
       name,
       url,
       category: category || "Specification",
@@ -1639,19 +1687,19 @@ async function buildApp() {
     await dbStore.createActivity(projectId, caller.id, caller.name, "file_uploaded", `Uploaded & registered document "${name}" under "${category || "Specification"}"`);
 
     res.status(201).json(fileItem);
-  });
+  }));
 
   // ─── Activities ────
-  app.get("/api/projects/:id/activities", authenticateUser, requireProject(isMemberOrManager), async (req, res) => {
+  app.get("/api/projects/:id/activities", authenticateUser, requireProject(isMemberOrManager), asyncHandler(async (req, res) => {
     try {
       const activities = await dbStore.getActivities(req.params.id);
       res.json(activities);
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed to fetch activities." });
     }
-  });
+  }));
 
-  app.delete("/api/files/:fileId", authenticateUser, async (req, res) => {
+  app.delete("/api/files/:fileId", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { projectId } = req.query;
     if (!projectId) {
@@ -1696,10 +1744,10 @@ async function buildApp() {
     );
 
     res.json({ success: true, message: "File removed." });
-  });
+  }));
 
   // ─── Trash ────
-  app.get("/api/trash", authenticateUser, async (req, res) => {
+  app.get("/api/trash", authenticateUser, asyncHandler(async (req, res) => {
     try {
       const projects = await dbStore.getTrashedProjects();
       const tasks = await dbStore.getTrashedTasks();
@@ -1707,9 +1755,9 @@ async function buildApp() {
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed to fetch trash bin details." });
     }
-  });
+  }));
 
-  app.post("/api/trash/restore/:type/:id", authenticateUser, async (req, res) => {
+  app.post("/api/trash/restore/:type/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { type, id } = req.params;
     try {
@@ -1744,9 +1792,9 @@ async function buildApp() {
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed to restore target entity." });
     }
-  });
+  }));
 
-  app.delete("/api/trash/delete/:type/:id", authenticateUser, async (req, res) => {
+  app.delete("/api/trash/delete/:type/:id", authenticateUser, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     const { type, id } = req.params;
     try {
@@ -1787,10 +1835,10 @@ async function buildApp() {
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed to permanently purge element." });
     }
-  });
+  }));
 
   // ─── AI Proxy ────
-  app.post("/api/ai/generate", authenticateUser, aiLimiter, async (req, res) => {
+  app.post("/api/ai/generate", authenticateUser, aiLimiter, asyncHandler(async (req, res) => {
     const { prompt } = req.body;
     if (!prompt || typeof prompt !== "string") {
       res.status(400).json({ error: "A prompt string is required." });
@@ -1837,7 +1885,7 @@ async function buildApp() {
       }
       res.status(500).json({ error: err.message || "AI generation failed." });
     }
-  });
+  }));
 
   // ─── Static / Vite ───────────────────────────────────────────────────────────
   if (process.env.NODE_ENV !== "production" && !process.env.VERCEL) {
@@ -1854,6 +1902,29 @@ async function buildApp() {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
+
+  // ─── Centralized error handler ────────────────────────────────────────────────
+  app.use(
+    (
+      err: any,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      console.error("[UNHANDLED ROUTE ERROR]", err);
+
+      if (res.headersSent) {
+        return next(err);
+      }
+
+      res.status(500).json({
+        error:
+          process.env.NODE_ENV === "production"
+            ? "Internal Server Error"
+            : err?.message ?? String(err),
+      });
+    }
+  );
 
   return { app, PORT };
 }
