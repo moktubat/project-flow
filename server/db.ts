@@ -1,8 +1,3 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -136,8 +131,8 @@ mongoose.connection.on("error", (err: any) => {
 async function connectMongo(): Promise<void> {
   try {
     await mongoose.connect(MONGODB_URI as string, {
-      serverSelectionTimeoutMS: 15000, // was 8000 — give cold starts more room
-      socketTimeoutMS: 20000,
+      serverSelectionTimeoutMS: 30000,
+      socketTimeoutMS: 40000,
       maxPoolSize: 10,
     });
     isMongoConnected = true;
@@ -146,10 +141,6 @@ async function connectMongo(): Promise<void> {
     isMongoConnected = false;
     lastMongoAttemptFailedAt = Date.now();
     console.error("[MONGO CONNECTION ERROR] Failed to connect to MongoDB:", err.message);
-    // On Vercel, /tmp is ephemeral and NOT shared across invocations/containers.
-    // Silently falling back to it for session storage causes users to get
-    // logged out at random — the session written on one container can't be
-    // read by the next. Only allow the JSON fallback when we're not on Vercel.
     if (!process.env.VERCEL) {
       console.log("[DATABASES] Temporarily using server/store.json local storage fallback engine.");
       startJsonFallbackGcOnce();
@@ -381,6 +372,7 @@ export const dbStore = {
       const doc = await MongoUser.findOne({ _id: id } as any);
       return mapMongoDoc<User>(doc);
     }
+    if (process.env.MONGODB_URI) throw new Error("MongoDB disconnected");
     return readDb().users.find(u => u.id === id) || null;
   },
 
@@ -395,6 +387,7 @@ export const dbStore = {
       } as any);
       return mapMongoDoc<User>(doc);
     }
+    if (process.env.MONGODB_URI) throw new Error("MongoDB disconnected");
     return readDb().users.find(u => u.username.toLowerCase() === l || u.email.toLowerCase() === l) || null;
   },
 
@@ -488,6 +481,9 @@ export const dbStore = {
       if (!doc) return null;
       return { userId: doc.userId, expiresAt: doc.expiresAt.toISOString() };
     }
+    // CRITICAL FIX: If Mongo is configured but disconnected, do not fall back to JSON.
+    // Throw an error so the server returns 500 instead of 401, preventing frontend auto-logout.
+    if (process.env.MONGODB_URI) throw new Error("MongoDB disconnected");
     const session = readDb().sessions.find(s => s.token === token);
     return session ? { userId: session.userId, expiresAt: session.expiresAt } : null;
   },
