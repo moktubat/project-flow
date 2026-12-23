@@ -141,7 +141,7 @@ Links in emails begin with `APP_URL`. A reset link works once, for 30 minutes, a
 | `MAIL_FROM` | Sender address, the same Gmail address |
 | `EMAIL_TEST_TO` | Who gets the message of `npm run email:test` (optional) |
 | `GEMINI_API_KEY` | Google Gemini API key |
-| `NODE_ENV` | Application environment (`development` or `production`) |
+| `NODE_ENV` | `development` on your computer. Leave it out on Vercel, or set it to `production` |
 
 ---
 

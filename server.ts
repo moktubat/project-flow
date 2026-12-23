@@ -108,7 +108,11 @@ function keepRunning(work: Promise<unknown>): boolean {
 const RESET_LINK_MINUTES = 30;
 const BCRYPT_ROUNDS = 12;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const SESSION_COOKIE = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/" } as const;
+/** A site on Vercel is always public, so a NODE_ENV copied from a development .env must not switch its protections off. */
+const IS_PRODUCTION = process.env.NODE_ENV === "production" || (!!process.env.VERCEL && process.env.VERCEL_ENV !== "development");
+const SESSION_COOKIE = { httpOnly: true, secure: IS_PRODUCTION, sameSite: "strict", path: "/" } as const;
+/** Tells the page that asking for the session makes sense. It says nothing about who, and the server never trusts it. */
+const HINT_COOKIE = { ...SESSION_COOKIE, httpOnly: false } as const;
 const CLOUDINARY_FOLDER = "projectflow_workspace";
 
 // SETUP_TOKEN guard.
@@ -126,7 +130,7 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || APP_URL)
   .map((s) => s.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 
-if (process.env.NODE_ENV !== "production") {
+if (!IS_PRODUCTION) {
   ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000"]
     .forEach((o) => {
       if (!ALLOWED_ORIGINS.includes(o)) ALLOWED_ORIGINS.push(o);
@@ -270,7 +274,7 @@ async function buildApp() {
   // The content policy is off in development because Vite's live reload needs inline scripts.
   // vercel.json carries the same policy for the pages Vercel serves itself: change both together.
   app.use(helmet({
-    contentSecurityPolicy: process.env.NODE_ENV === "production" ? {
+    contentSecurityPolicy: IS_PRODUCTION ? {
       useDefaults: false,
       directives: {
         defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], fontSrc: ["'self'", "data:"],
@@ -375,18 +379,22 @@ async function buildApp() {
   async function readSession(req: express.Request, res: express.Response) {
     const token = req.cookies?.session_token || req.headers.authorization?.split(" ")[1];
 
+    const forgetHint = () => { if (req.cookies?.signed_in) res.clearCookie("signed_in", HINT_COOKIE); };
     if (!token) {
+      forgetHint();
       res.status(401).json({ error: "Unauthorized. Missing token." });
       return null;
     }
     const session = await dbStore.getSession(token);
     if (!session || new Date(session.expiresAt) < new Date()) {
       if (session) await dbStore.deleteSession(token);
+      forgetHint();
       res.status(401).json({ error: "Session expired or invalid." });
       return null;
     }
     const account = await dbStore.getAccountById(session.userId);
     if (!account) {
+      forgetHint();
       res.status(401).json({ error: "User not found." });
       return null;
     }
@@ -647,6 +655,7 @@ async function buildApp() {
     for (const [key] of failureKeys) await dbStore.clearLoginFailures(key);
     const token = await createSessionForUser(user.id);
     res.cookie("session_token", token, { ...SESSION_COOKIE, maxAge: SESSION_TTL_MS });
+    res.cookie("signed_in", "1", { ...HINT_COOKIE, maxAge: SESSION_TTL_MS });
     await audit(req, "login.succeeded", { actorId: user.id });
     res.json({ message: "Login successful.", user: publicUser(dbStore.withMembership(user, open[0])), workspace: await describeWorkspace(open[0]) });
   }));
@@ -654,6 +663,7 @@ async function buildApp() {
   app.post("/api/auth/logout", authenticateAccount, asyncHandler(async (req, res) => {
     await dbStore.deleteSession((req as any).sessionToken);
     res.clearCookie("session_token", SESSION_COOKIE);
+    res.clearCookie("signed_in", HINT_COOKIE);
     res.json({ success: true });
   }));
 
@@ -662,10 +672,13 @@ async function buildApp() {
     await dbStore.deleteSessionsForUser(caller.id);
     await audit(req, "sessions.ended");
     res.clearCookie("session_token", SESSION_COOKIE);
+    res.clearCookie("signed_in", HINT_COOKIE);
     res.json({ success: true, message: "Logged out from all devices." });
   }));
 
   app.get("/api/auth/session", authenticateUser, asyncHandler(async (req, res) => {
+    // For people who signed in before this cookie existed.
+    if (req.cookies?.session_token && !req.cookies.signed_in) res.cookie("signed_in", "1", { ...HINT_COOKIE, maxAge: SESSION_TTL_MS });
     res.json({ user: publicUser((req as any).user), workspace: await describeWorkspace((req as any).membership) });
   }));
 
@@ -2086,7 +2099,7 @@ async function buildApp() {
   }));
 
   // ─── Static / Vite ───────────────────────────────────────────────────────────
-  if (process.env.NODE_ENV !== "production" && !process.env.VERCEL) {
+  if (!IS_PRODUCTION && !process.env.VERCEL) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -2119,7 +2132,7 @@ async function buildApp() {
 
       res.status(500).json({
         error:
-          process.env.NODE_ENV === "production"
+          IS_PRODUCTION
             ? "Internal Server Error"
             : err?.message ?? String(err),
       });

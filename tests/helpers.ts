@@ -17,8 +17,8 @@ const freePort = () => new Promise<number>((done) => {
  * The real server on a throwaway database. No key or address from .env is used.
  * "seed" fills the database before the server starts. "local" runs without MongoDB, with the data file in a temporary folder.
  */
-export async function startApp({ seed, local, env = {} }: { seed?: (db: mongoose.mongo.Db) => Promise<unknown>; local?: object; env?: Record<string, string> } = {}) {
-  const mongo = await MongoMemoryServer.create({ binary: { version: "7.0.14" } });
+export async function startApp({ seed, local, env = {}, entry = "server.ts" }: { seed?: (db: mongoose.mongo.Db) => Promise<unknown>; local?: object; env?: Record<string, string>; entry?: string } = {}) {
+  const mongo = await MongoMemoryServer.create({ binary: { version: "7.0.14" }, instance: { launchTimeout: 60_000 } });
   const client = await mongoose.mongo.MongoClient.connect(mongo.getUri());
   const db = client.db("projectflow_test");
   await seed?.(db);
@@ -26,7 +26,7 @@ export async function startApp({ seed, local, env = {} }: { seed?: (db: mongoose
   if (local) { fs.mkdirSync(path.join(folder, "server")); fs.writeFileSync(path.join(folder, "server", "store.json"), JSON.stringify(local)); }
   const port = await freePort(), url = `http://localhost:${port}`;
   let log = "", visitor = 0;
-  const child: ChildProcess = spawn(process.execPath, ["--import", pathToFileURL(path.join(root, "node_modules/tsx/dist/loader.mjs")).href, path.join(root, "server.ts")], {
+  const child: ChildProcess = spawn(process.execPath, ["--import", pathToFileURL(path.join(root, "node_modules/tsx/dist/loader.mjs")).href, path.join(root, entry)], {
     cwd: folder, stdio: ["ignore", "pipe", "pipe"],
     env: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,

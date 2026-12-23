@@ -21,6 +21,7 @@ import { ActivityLogView } from "./components/views/ActivityLogView.js";
 import { JoinView } from "./components/views/JoinView.js";
 import { WorkspacesView } from "./components/views/WorkspacesView.js";
 import { invitationInAddress } from "./lib/workspace.js";
+import { mayBeSignedIn } from "./lib/session.js";
 import { ForgotPasswordView } from "./components/views/ForgotPasswordView.js";
 
 installFetchInterceptor();
@@ -33,6 +34,7 @@ export default function App() {
   useNotificationPolling();
 
   useEffect(() => {
+    if (!mayBeSignedIn()) return;
     fetch("/api/auth/session", { credentials: "include" })
       .then((r) => {
         if (r.ok) return r.json().then((d) => setSession(d.user, d.workspace));
