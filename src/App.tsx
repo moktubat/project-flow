@@ -17,6 +17,10 @@ import { NotificationsView } from "./components/views/NotificationsView.js";
 import TrashBinView from "./components/views/TrashBinView.js";
 import { Feedback } from "./components/ui/Feedback.js";
 import { ToastNotificationManager } from "./components/layout/ToastNotificationManager.js";
+import { ActivityLogView } from "./components/views/ActivityLogView.js";
+import { JoinView } from "./components/views/JoinView.js";
+import { WorkspacesView } from "./components/views/WorkspacesView.js";
+import { invitationInAddress } from "./lib/workspace.js";
 import { ForgotPasswordView } from "./components/views/ForgotPasswordView.js";
 
 installFetchInterceptor();
@@ -31,7 +35,7 @@ export default function App() {
   useEffect(() => {
     fetch("/api/auth/session", { credentials: "include" })
       .then((r) => {
-        if (r.ok) return r.json().then((d) => setSession(d.user));
+        if (r.ok) return r.json().then((d) => setSession(d.user, d.workspace));
 
         if (r.status === 401 || r.status === 403) {
           localStorage.removeItem("projectflow_user");
@@ -63,6 +67,7 @@ export default function App() {
     return currentPath === "register" ? <RegisterView /> : <LoginView />;
   }
 
+  if (currentPath === "register" && invitationInAddress()) return <JoinView token={invitationInAddress()} />;
   if (currentPath === "login" || currentPath === "register") {
     window.location.hash = "#/dashboard";
     return <DashboardView />;
@@ -77,6 +82,8 @@ export default function App() {
       case "users": return <UsersApprovalView />;
       case "notifications": return <NotificationsView />;
       case "trash": return <TrashBinView />;
+      case "workspaces": return <WorkspacesView />;
+      case "activity": return <ActivityLogView />;
       default: {
         const proj = currentPath.match(/^projects\/(.+)$/);
         if (proj) return <ProjectDetailsView projectId={proj[1]} />;

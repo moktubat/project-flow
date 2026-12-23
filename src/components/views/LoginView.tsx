@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { Input } from "../ui/Input.js";
 import { Button } from "../ui/Button.js";
+import { invitationInAddress } from "../../lib/workspace.js";
 import { AuthLayout, authLink } from "../layout/AuthLayout.js";
 import { Alert } from "../ui/Alert.js";
 
@@ -13,6 +14,7 @@ export function LoginView() {
 
   const setSession = useUIStore((s) => s.setSession);
   const navigate = useUIStore((s) => s.navigate);
+  const invitation = invitationInAddress();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,8 +30,9 @@ export function LoginView() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
-      setSession(data.user);
-      navigate("dashboard");
+      setSession(data.user, data.workspace);
+      if (invitation) { window.location.hash = `#/register?inviteToken=${encodeURIComponent(invitation)}`; useUIStore.getState().setPath("register"); }
+      else navigate("dashboard");
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -38,7 +41,7 @@ export function LoginView() {
   };
 
   return (
-    <AuthLayout title="Sign in" note="Welcome back. Sign in to your workspace.">
+    <AuthLayout title="Sign in" note={invitation ? "Sign in to accept your invitation." : "Welcome back. Sign in to your workspace."}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <Alert message={error} />
         <Input id="login-id" label="Username or email" value={usernameOrEmail} onChange={(e) => setUsernameOrEmail(e.target.value)} autoComplete="username" autoCapitalize="none" autoFocus required />

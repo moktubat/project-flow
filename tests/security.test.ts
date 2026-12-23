@@ -70,7 +70,8 @@ async function person(username: string, role: string): Promise<Person> {
   assert.equal(l.status, 200, l.raw);
   return { id: String(id), cookie: l.cookie, username };
 }
-const roleOf = async (p: Person) => ((await db.collection("users").findOne({ _id: p.id as any })) as any)?.role;
+const membership = async (id: string) => (await db.collection("memberships").findOne({ _id: `ws_main:${id}` as any })) as any;
+const roleOf = async (p: Person) => (await membership(p.id))?.role;
 async function giveResetToken(p: Person, expiresInMs: number) {
   const token = crypto.randomBytes(32).toString("hex");
   await db.collection("users").updateOne({ _id: p.id as any }, { $set: { resetToken: sha(token), resetTokenExpiry: new Date(Date.now() + expiresInMs).toISOString() } });
@@ -112,7 +113,9 @@ test("public registration never gives a role, a team or approval", async () => {
     const username = `sneaky${i}`;
     await call("POST", "/api/auth/register", { name: "Sneaky", username, email: `${username}@example.test`, password: PASSWORD, ...extra });
     const saved: any = await db.collection("users").findOne({ username });
-    assert.equal(saved.role, "JUNIOR"); assert.equal(saved.status, "PENDING"); assert.ok(!saved.teamId);
+    const place = await membership(saved._id);
+    assert.equal(place.role, "JUNIOR"); assert.equal(place.status, "PENDING"); assert.ok(!place.teamId); assert.equal(saved.role, undefined);
+    assert.equal(await db.collection("organizationmembers").countDocuments({ userId: saved._id }), 0);
     assert.equal((await login(username)).status, 403);
   }
 });
@@ -140,7 +143,8 @@ test("an invitation works for its address only, and once even when used at the s
   const inv = (await call("POST", "/api/invitations", { role: "DEVELOPER", usedLimit: 1 }, admin)).body;
   const all = await Promise.all([1, 2, 3, 4].map((n) => call("POST", "/api/auth/register", { name: "R", username: `racer${n}`, email: `racer${n}@example.test`, password: PASSWORD, inviteToken: inv.id, role: "ADMIN" })));
   assert.deepEqual(all.map((r) => r.status).sort(), [201, 400, 400, 400]);
-  assert.deepEqual((await db.collection("users").find({ username: /^racer/ }).toArray()).map((u: any) => u.role), ["DEVELOPER"]);
+  const joined = await db.collection("users").find({ username: /^racer/ }).toArray();
+  assert.deepEqual(await Promise.all(joined.map(async (u: any) => (await membership(u._id)).role)), ["DEVELOPER"]);
 });
 
 // ─── Sign-in and sessions ─────────────────────────────────────────────────────
@@ -290,7 +294,7 @@ test("logged hours must be sensible", async () => {
   assert.ok((await call("POST", `/api/tasks/${task.id}/log-hours`, { hours: 1.5, note: "work" }, member)).status < 300);
 });
 test("a notification can be marked read only by its owner", async () => {
-  await db.collection("notifications").insertOne({ _id: "n-test" as any, userId: member.id, title: "t", message: "m", read: false, createdAt: new Date().toISOString() } as any);
+  await db.collection("notifications").insertOne({ _id: "n-test" as any, workspaceId: "ws_main", userId: member.id, title: "t", message: "m", read: false, createdAt: new Date().toISOString() } as any);
   assert.equal((await call("PUT", "/api/notifications/n-test/read", {}, outsider)).status, 404);
   assert.equal((await call("PUT", "/api/notifications/n-test/read", {}, member)).status, 200);
 });

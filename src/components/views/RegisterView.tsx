@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { Input } from "../ui/Input.js";
 import { Button } from "../ui/Button.js";
-import { AuthLayout } from "../layout/AuthLayout.js";
+import { AuthLayout, authLink } from "../layout/AuthLayout.js";
 import { roleLabel } from "../../lib/format.js";
 import { Alert } from "../ui/Alert.js";
 
@@ -93,13 +93,14 @@ export function RegisterView() {
         <Alert message={error} />
         <Alert message={inviteError} />
         {isInviteValidating && <p role="status" className="text-sm text-muted">Checking your invitation…</p>}
-        {inviteData && !inviteError && <Alert type="success" message={<>You are joining as <strong>{roleLabel(inviteData.role)}</strong>{inviteData.teamName && <> in <strong>{inviteData.teamName}</strong></>}.</>} />}
+        {inviteData && !inviteError && <Alert type="success" message={<>You are joining {inviteData.workspaceName && <><strong>{inviteData.workspaceName}</strong> </>}as <strong>{roleLabel(inviteData.role)}</strong>{inviteData.teamName && <> in <strong>{inviteData.teamName}</strong></>}.</>} />}
         <Input id="reg-name" label="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required />
         <Input id="reg-username" label="Username" value={username} onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ""))} hint="3 to 20 characters: letters, numbers, dots, hyphens and underscores." autoComplete="username" autoCapitalize="none" required />
         <Input id="reg-email" label="Work email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
         <Input id="reg-pass" label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} hint="At least 8 characters." autoComplete="new-password" minLength={8} required />
         <Button type="submit" size="lg" className="w-full" isLoading={isLoading}>{isInvitation ? "Create account" : "Send request"}</Button>
       </form>
+      {inviteToken && !inviteError && <p className="mt-6 text-center text-sm text-muted">Have an account already? <a href={`#/login?inviteToken=${encodeURIComponent(inviteToken)}`} className={authLink}>Sign in to join</a></p>}
     </AuthLayout>
   );
 }

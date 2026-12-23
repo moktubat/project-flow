@@ -41,6 +41,18 @@ export interface User {
   createdAt: string;
 }
 
+export const ORGANIZATION_ROLES = ["OWNER", "ADMIN", "MEMBER"] as const;
+/** What someone may do for the whole organization. Their Role says what they may do inside one workspace. */
+export type OrganizationRole = (typeof ORGANIZATION_ROLES)[number];
+export interface Organization { id: string; name: string; createdAt: string }
+export interface Workspace { id: string; organizationId: string; name: string; createdAt: string }
+export interface Membership { id: string; workspaceId: string; organizationId: string; userId: string; role: Role; status: UserStatus; teamId?: string; createdAt: string }
+export interface OrganizationMember { id: string; organizationId: string; userId: string; role: OrganizationRole; createdAt: string }
+/** The workspace a page is showing. */
+export interface CurrentWorkspace { id: string; name: string; organizationId: string; organizationName: string; organizationRole: OrganizationRole | null }
+/** A workspace in the list to choose from. */
+export interface WorkspaceChoice { id: string; name: string; organizationId: string; role: Role; unread: number }
+
 export interface Team {
   id: string;
   name: string;

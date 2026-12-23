@@ -5,7 +5,8 @@ import mongoose from "mongoose";
 import dotenv from "dotenv";
 import os from "os";
 import { hashToken } from "./security.js";
-import { User, Project, Task, StatusChange, Team, Comment, Notification, Role, UserStatus, Activity, Invitation } from "../src/types/index.js";
+import { acrossWorkspaces, currentWorkspace, hasWorkspaceScope, inWorkspace, MAIN_ORGANIZATION, MAIN_WORKSPACE, requiredWorkspace, workspaceLimit, workspaceOnly } from "./tenant.js";
+import { User, Project, Task, StatusChange, Team, Comment, Notification, Role, UserStatus, Activity, Invitation, Membership, Organization, OrganizationMember, OrganizationRole, Workspace } from "../src/types/index.js";
 
 dotenv.config();
 
@@ -36,11 +37,20 @@ interface DatabaseSchema {
   activities: Activity[];
   invitations: Invitation[];
   sessions: SessionRecord[];
+  /** Before workspaces existed. Now one list per workspace, in recentAssignees. */
   workspaceRecentAssignees: string[];
+  recentAssignees?: Record<string, string[]>;
+  organizations?: Organization[];
+  workspaces?: Workspace[];
+  memberships?: Membership[];
+  organizationMembers?: OrganizationMember[];
   auditLogs?: AuditRecord[];
 }
 
-export interface AuditRecord { at: string; action: string; actorId?: string; targetId?: string; ip?: string; detail?: string }
+export interface AuditRecord { at: string; action: string; actorId?: string; targetId?: string; ip?: string; detail?: string; workspaceId?: string; organizationId?: string }
+
+/** An account: who someone is. What they may do is in their membership of a workspace. */
+export type Account = Omit<User, "role" | "status" | "teamId">;
 
 const initialDb: DatabaseSchema = {
   users: [],
@@ -61,7 +71,42 @@ if (!fs.existsSync(serverDir)) {
   fs.mkdirSync(serverDir, { recursive: true });
 }
 
+// The local file follows the same rule as MongoDB: only the current workspace's records are handed out.
+const WORKSPACE_LISTS = ["projects", "tasks", "teams", "comments", "notifications", "activities", "invitations"] as const;
+const heldBack = new WeakMap<object, Record<string, any[]>>();
+
 function readDb(): DatabaseSchema {
+  const db: any = readFile();
+  const rest: Record<string, any[]> = {};
+  for (const key of WORKSPACE_LISTS) {
+    const all: any[] = db[key] ?? [];
+    if (!hasWorkspaceScope()) {
+      rest[key] = all;
+      Object.defineProperty(db, key, { enumerable: false, get: () => workspaceLimit() });
+      continue;
+    }
+    const id = workspaceLimit();
+    db[key] = id === null ? all : all.filter((r) => r.workspaceId === id);
+    rest[key] = id === null ? [] : all.filter((r) => r.workspaceId !== id);
+  }
+  heldBack.set(db, rest);
+  return db;
+}
+
+function writeDb(data: DatabaseSchema): void {
+  const whole: any = { ...data };
+  for (const key of WORKSPACE_LISTS) {
+    const own = Object.getOwnPropertyDescriptor(data, key)?.value ?? [];
+    whole[key] = [...(heldBack.get(data)?.[key] ?? []), ...own.map((r: any) => (r.workspaceId ? r : { ...r, workspaceId: requiredWorkspace() }))];
+  }
+  writeFile(whole);
+}
+
+/** What was last written, so a read straight after a write never sees the older file. */
+let latest: string | null = null;
+
+function readFile(): DatabaseSchema {
+  if (latest !== null) return JSON.parse(latest);
   try {
     if (!fs.existsSync(STORE_PATH)) {
       fs.writeFileSync(STORE_PATH, JSON.stringify(initialDb, null, 2));
@@ -83,8 +128,9 @@ function readDb(): DatabaseSchema {
 
 let writeQueue: Promise<void> = Promise.resolve();
 
-function writeDb(data: DatabaseSchema): void {
+function writeFile(data: DatabaseSchema): void {
   const snapshot = JSON.stringify(data, null, 2);
+  latest = snapshot;
   writeQueue = writeQueue.then(async () => {
     const tmp = STORE_PATH + ".tmp";
     try {
@@ -116,6 +162,9 @@ let isMongoConnected = false;
 let jsonFallbackGcStarted = false;
 let mongoConnectPromise: Promise<void> | null = null;
 let lastMongoAttemptFailedAt = 0;
+/** Nothing is served until older records have a workspace. */
+let workspacesReady = false;
+let localSetup: Promise<void> | null = null;
 const MONGO_RETRY_COOLDOWN_MS = 5000;
 
 function startJsonFallbackGcOnce() {
@@ -143,10 +192,11 @@ async function connectMongo(): Promise<void> {
     });
     isMongoConnected = true;
     console.log("[MONGO SUCCESS] Connected to MongoDB Atlas instance successfully.");
+    if (!workspacesReady) await prepareWorkspaces();
   } catch (err: any) {
-    isMongoConnected = false;
+    if (mongoose.connection.readyState !== 1) isMongoConnected = false;
     lastMongoAttemptFailedAt = Date.now();
-    console.error("[MONGO CONNECTION ERROR] Failed to connect to MongoDB:", err.message);
+    console.error("[MONGO CONNECTION ERROR] Failed to connect to or prepare MongoDB:", err.message);
     if (!process.env.VERCEL) {
       console.error("[DATABASES] MongoDB is configured but unreachable. Requests are refused until it is back; the local file is not used in its place.");
     } else {
@@ -160,9 +210,10 @@ async function connectMongo(): Promise<void> {
 export async function waitForDbReady(): Promise<void> {
   if (!MONGODB_URI) {
     startJsonFallbackGcOnce();
+    if (!workspacesReady) await (localSetup ??= prepareWorkspaces().finally(() => { localSetup = null; }));
     return;
   }
-  if (mongoose.connection.readyState === 1) {
+  if (mongoose.connection.readyState === 1 && workspacesReady) {
     isMongoConnected = true;
     return;
   }
@@ -183,9 +234,12 @@ const UserSchema = new mongoose.Schema({
   name: { type: String, required: true },
   username: { type: String, required: true },
   email: { type: String, required: true },
-  role: { type: String, required: true },
-  status: { type: String, required: true },
+  // Only on accounts from before workspaces existed, and no longer read. Memberships hold these now.
+  role: { type: String },
+  status: { type: String },
   teamId: { type: String },
+  /** True once the account has its memberships, so they are never given a second time. */
+  workspacesReady: { type: Boolean },
   passwordHash: { type: String, required: true },
   createdAt: { type: String, required: true },
   resetToken: { type: String },
@@ -328,7 +382,44 @@ const AuditSchema = new mongoose.Schema({
   at: { type: Date, required: true, expires: 180 * 24 * 60 * 60 },
   action: { type: String, required: true },
   actorId: String, targetId: String, ip: String, detail: String,
+  workspaceId: { type: String, index: true }, organizationId: String,
 }, { versionKey: false });
+
+const OrganizationSchema = new mongoose.Schema({
+  _id: { type: String, required: true },
+  name: { type: String, required: true },
+  createdAt: { type: String, required: true },
+}, { versionKey: false, _id: false });
+const WorkspaceSchema = new mongoose.Schema({
+  _id: { type: String, required: true },
+  organizationId: { type: String, required: true, index: true },
+  name: { type: String, required: true },
+  createdAt: { type: String, required: true },
+}, { versionKey: false, _id: false });
+// The id is "workspace:user" (or "organization:user"), so nobody can be in one twice.
+const MembershipSchema = new mongoose.Schema({
+  _id: { type: String, required: true },
+  workspaceId: { type: String, required: true, index: true },
+  organizationId: { type: String, required: true },
+  userId: { type: String, required: true, index: true },
+  role: { type: String, required: true },
+  status: { type: String, required: true },
+  teamId: { type: String },
+  createdAt: { type: String, required: true },
+}, { versionKey: false, _id: false });
+const OrganizationMemberSchema = new mongoose.Schema({
+  _id: { type: String, required: true },
+  organizationId: { type: String, required: true, index: true },
+  userId: { type: String, required: true, index: true },
+  role: { type: String, required: true },
+  createdAt: { type: String, required: true },
+}, { versionKey: false, _id: false });
+
+for (const schema of [TeamSchema, ProjectSchema, TaskSchema, CommentSchema, NotificationSchema, ActivitySchema, InvitationSchema]) workspaceOnly(schema);
+const MongoOrganization = mongoose.models.Organization || mongoose.model("Organization", OrganizationSchema);
+const MongoWorkspace = mongoose.models.Workspace || mongoose.model("Workspace", WorkspaceSchema);
+const MongoMembership = mongoose.models.Membership || mongoose.model("Membership", MembershipSchema);
+const MongoOrganizationMember = mongoose.models.OrganizationMember || mongoose.model("OrganizationMember", OrganizationMemberSchema);
 // Failed sign-ins. Stored in the database because serverless instances do not share memory.
 const LoginFailureSchema = new mongoose.Schema({
   _id: { type: String, required: true },
@@ -385,13 +476,99 @@ function normalizeTasks(tasks: any[]): any[] {
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** The same few operations on a small list in MongoDB or in the local file. Filters are plain "field equals value". */
+function table<T extends { id: string }>(model: any, key: "organizations" | "workspaces" | "memberships" | "organizationMembers") {
+  type Row = Omit<T, "id">;
+  const matches = (filter: any) => (row: any) => Object.entries(filter).every(([k, v]) => row[k] === v);
+  const out = (doc: any): T | null => (doc ? { ...doc, id: String(doc._id) } : null);
+  const local = () => { const db: any = readDb(); db[key] ??= []; return db; };
+  return {
+    find: async (filter: Partial<T> = {}): Promise<T[]> => isMongoConnected ? (await model.find(filter).sort({ createdAt: 1 }).lean()).map(out) : local()[key].filter(matches(filter)),
+    get: async (id: string): Promise<T | null> => isMongoConnected ? out(await model.findOne({ _id: id }).lean()) : local()[key].find((r: any) => r.id === id) ?? null,
+    /** False when a row with this id is already there. That row is left as it is. */
+    add: async (id: string, row: Row): Promise<boolean> => {
+      if (isMongoConnected) {
+        try { await model.create({ _id: id, ...row }); return true; } catch (e: any) { if (e?.code === 11000) return false; throw e; }
+      }
+      const db = local();
+      if (db[key].some((r: any) => r.id === id)) return false;
+      db[key].push({ id, ...row }); writeDb(db);
+      return true;
+    },
+    update: async (filter: any, change: any): Promise<number> => {
+      if (isMongoConnected) return (await model.updateMany(filter, { $set: change })).matchedCount;
+      const db = local(), rows = db[key].filter(matches(filter));
+      rows.forEach((r: any) => Object.assign(r, change)); writeDb(db);
+      return rows.length;
+    },
+    remove: async (filter: any): Promise<void> => {
+      if (isMongoConnected) { await model.deleteMany(filter); return; }
+      const db = local(), hit = matches(filter);
+      db[key] = db[key].filter((r: any) => !hit(r)); writeDb(db);
+    },
+  };
+}
+export const organizations = table<Organization>(MongoOrganization, "organizations");
+export const workspaces = table<Workspace>(MongoWorkspace, "workspaces");
+export const memberships = table<Membership>(MongoMembership, "memberships");
+export const organizationMembers = table<OrganizationMember>(MongoOrganizationMember, "organizationMembers");
+export const memberId = (place: string, userId: string) => `${place}:${userId}`;
+
+/** Leaves out the role, status and team that old accounts still carry, so nothing can use them by mistake. */
+function toAccount(user: any): Account | null {
+  if (!user) return null;
+  const { role: _role, status: _status, teamId: _team, ...account } = user;
+  return account;
+}
+const asMember = (account: Account | null, m: Membership | null | undefined): User | null =>
+  account && m ? { ...account, role: m.role, status: m.status, teamId: m.teamId || undefined } : null;
+
+/**
+ * Gives records from before workspaces existed their place: one organization with one workspace. It only adds, and it can
+ * run any number of times. An account gets memberships once, so someone who was removed never comes back this way.
+ */
+async function prepareWorkspaces(): Promise<void> {
+  const createdAt = new Date().toISOString();
+  await organizations.add(MAIN_ORGANIZATION, { name: "My organization", createdAt });
+  await workspaces.add(MAIN_WORKSPACE, { organizationId: MAIN_ORGANIZATION, name: "Main workspace", createdAt });
+  const giveMemberships = async (id: string, u: any) => {
+    const status = u.status ?? UserStatus.PENDING, role = u.role ?? Role.JUNIOR;
+    await memberships.add(memberId(MAIN_WORKSPACE, id), { workspaceId: MAIN_WORKSPACE, organizationId: MAIN_ORGANIZATION, userId: id, role, status, teamId: u.teamId, createdAt: u.createdAt ?? createdAt });
+    if (status === UserStatus.APPROVED) await organizationMembers.add(memberId(MAIN_ORGANIZATION, id), { organizationId: MAIN_ORGANIZATION, userId: id, role: role === Role.SUPER_ADMIN ? "OWNER" : "MEMBER", createdAt });
+  };
+  if (isMongoConnected) {
+    await acrossWorkspaces(async () => {
+      for (const model of [MongoTeam, MongoProject, MongoTask, MongoComment, MongoNotification, MongoActivity, MongoInvitation] as any[]) await model.updateMany({ workspaceId: { $exists: false } } as any, { $set: { workspaceId: MAIN_WORKSPACE } } as any);
+    });
+    for (const u of await MongoUser.find({ workspacesReady: { $ne: true } } as any).lean() as any[]) {
+      await giveMemberships(String(u._id), u);
+      await MongoUser.updateOne({ _id: u._id } as any, { $set: { workspacesReady: true } } as any);
+    }
+    const old: any = await MongoWorkspaceMeta.findOne({ _id: "singleton" } as any).lean();
+    if (old) await MongoWorkspaceMeta.updateOne({ _id: MAIN_WORKSPACE } as any, { $setOnInsert: { recentAssignees: old.recentAssignees ?? [] } } as any, { upsert: true });
+  } else {
+    acrossWorkspaces(() => {
+      const db: any = readDb();
+      for (const key of WORKSPACE_LISTS) for (const r of db[key]) r.workspaceId ??= MAIN_WORKSPACE;
+      db.recentAssignees ??= { [MAIN_WORKSPACE]: db.workspaceRecentAssignees ?? [] };
+      writeDb(db);
+    });
+    for (const u of readDb().users as any[]) if (!u.workspacesReady) await giveMemberships(u.id, u);
+    const db = readDb();
+    db.users.forEach((u: any) => { u.workspacesReady = true; });
+    writeDb(db);
+  }
+  workspacesReady = true;
+}
+
 export const dbStore = {
   /** False while a configured MongoDB is down. Nothing may be read or written then. */
-  isAvailable: (): boolean => !MONGODB_URI || isMongoConnected,
+  isAvailable: (): boolean => workspacesReady && (!MONGODB_URI || isMongoConnected),
 
   // --- SECURITY LOG ---
-  audit: async (entry: Omit<AuditRecord, "at">): Promise<void> => {
+  audit: async (about: Omit<AuditRecord, "at">): Promise<void> => {
     const at = new Date();
+    const entry = { ...about, workspaceId: about.workspaceId ?? (about.organizationId ? undefined : currentWorkspace()) };
     try {
       if (isMongoConnected) await MongoAudit.create({ ...entry, at } as any);
       else {
@@ -403,10 +580,23 @@ export const dbStore = {
       console.error("[AUDIT] Could not record", entry.action, err?.message ?? err);
     }
   },
-  getAuditLogs: async (limit: number): Promise<AuditRecord[]> => {
-    if (isMongoConnected) return await MongoAudit.find({} as any, { _id: 0 } as any).sort({ at: -1 }).limit(limit).lean() as any;
-    return [...(readDb().auditLogs ?? [])].reverse().slice(0, limit);
+  /**
+   * Security events of the current workspace. The main workspace also shows sign-ins and other events of the server itself.
+   * Give an organization to include the changes made to it.
+   */
+  getAuditLogs: async (limit: number, organizationId?: string): Promise<AuditRecord[]> => {
+    const workspaceId = requiredWorkspace(), main = workspaceId === MAIN_WORKSPACE;
+    // Sign-ins and password resets belong to no workspace. The main one shows them, but not those of people who are only in others.
+    const everyone = main ? await memberships.find({}) : [];
+    const here = new Set(everyone.filter((m) => m.workspaceId === workspaceId).map((m) => m.userId));
+    const outsiders = [...new Set(everyone.map((m) => m.userId))].filter((id) => !here.has(id));
+    if (isMongoConnected) {
+      const any = [{ workspaceId }, ...(main ? [{ workspaceId: null, organizationId: null, actorId: { $nin: outsiders }, targetId: { $nin: outsiders } }] : []), ...(organizationId ? [{ workspaceId: null, organizationId }] : [])];
+      return await MongoAudit.find({ $or: any } as any, { _id: 0 } as any).sort({ at: -1 }).limit(limit).lean() as any;
+    }
+    return [...(readDb().auditLogs ?? [])].reverse().filter((e) => (e.workspaceId ? e.workspaceId === workspaceId : e.organizationId ? e.organizationId === organizationId : main && !outsiders.includes(e.actorId!) && !outsiders.includes(e.targetId!))).slice(0, limit);
   },
+
 
   countLoginFailures: async (key: string): Promise<number> => {
     if (isMongoConnected) {
@@ -435,25 +625,55 @@ export const dbStore = {
   },
 
   // --- USERS ---
-  getUsers: async (): Promise<User[]> => {
-    if (isMongoConnected) {
-      const docs = await MongoUser.find({} as any);
-      return mapMongoDocs<User>(docs);
-    }
-    return readDb().users;
+  /** Accounts on this server, whatever their workspace. For signing in and for the server's own checks. */
+  countAccounts: async (): Promise<number> => isMongoConnected ? MongoUser.countDocuments({} as any) : readDb().users.length,
+
+  getAccounts: async (ids: string[]): Promise<Account[]> => {
+    if (isMongoConnected) return mapMongoDocs<User>(await MongoUser.find({ _id: { $in: ids } } as any)).map((u) => toAccount(u)!);
+    return readDb().users.filter((u) => ids.includes(u.id)).map((u) => toAccount(u)!);
+  },
+  getAccountById: async (id: string): Promise<Account | null> => {
+    if (typeof id !== "string") return null;
+    if (!isMongoConnected && process.env.MONGODB_URI) throw new Error("MongoDB disconnected");
+    return (await dbStore.getAccounts([id]))[0] ?? null;
   },
 
+  /** People in the current workspace, with the role, status and team they have there. */
+  getUsers: async (): Promise<User[]> => {
+    const rows = new Map((await memberships.find({ workspaceId: requiredWorkspace() })).map((m) => [m.userId, m]));
+    return (await dbStore.getAccounts([...rows.keys()])).map((a: Account) => asMember(a, rows.get(a.id))!);
+  },
+  /** Null for people who are not in the current workspace. */
   getUserById: async (id: string): Promise<User | null> => {
     if (typeof id !== "string") return null;
-    if (isMongoConnected) {
-      const doc = await MongoUser.findOne({ _id: id } as any);
-      return mapMongoDoc<User>(doc);
-    }
-    if (process.env.MONGODB_URI) throw new Error("MongoDB disconnected");
-    return readDb().users.find(u => u.id === id) || null;
+    const m = await memberships.get(memberId(requiredWorkspace(), id));
+    return m ? asMember(await dbStore.getAccountById(id), m) : null;
+  },
+  withMembership: asMember,
+
+  /** Adds a person to the current workspace. False when they are in it already. */
+  addMember: async (userId: string, about: { role: Role; status: UserStatus; teamId?: string; organizationId: string }): Promise<boolean> => {
+    const workspaceId = requiredWorkspace(), createdAt = new Date().toISOString();
+    const added = await memberships.add(memberId(workspaceId, userId), { workspaceId, userId, createdAt, ...about });
+    if (added && about.status === UserStatus.APPROVED) await dbStore.addToOrganization(about.organizationId, userId);
+    return added;
+  },
+  addToOrganization: (organizationId: string, userId: string, role: OrganizationRole = "MEMBER"): Promise<boolean> =>
+    organizationMembers.add(memberId(organizationId, userId), { organizationId, userId, role, createdAt: new Date().toISOString() }),
+
+  /** Takes a person out of the current workspace. An account that is left with no workspace and no organization is deleted. */
+  removeMember: async (userId: string): Promise<{ accountDeleted: boolean }> => {
+    const m = await memberships.get(memberId(requiredWorkspace(), userId));
+    if (!m) return { accountDeleted: false };
+    await memberships.remove({ workspaceId: m.workspaceId, userId });
+    const left = await memberships.find({ userId });
+    if (!left.some((o) => o.organizationId === m.organizationId)) await organizationMembers.remove({ organizationId: m.organizationId, userId, role: "MEMBER" });
+    if (!left.length && !(await organizationMembers.find({ userId })).length) { await dbStore.deleteUser(userId); return { accountDeleted: true }; }
+    if (!left.some((o) => o.status === UserStatus.APPROVED)) await dbStore.deleteSessionsForUser(userId);
+    return { accountDeleted: false };
   },
 
-  getUserByUsernameOrEmail: async (login: string): Promise<User | null> => {
+  getAccountByLogin: async (login: string): Promise<Account | null> => {
     if (typeof login !== "string") return null;
     const l = login.trim().toLowerCase();
     // Older sign-ups could be saved with spaces around the name.
@@ -465,29 +685,28 @@ export const dbStore = {
           { email: { $regex: exact } },
         ],
       } as any);
-      return mapMongoDoc<User>(doc);
+      return toAccount(mapMongoDoc<User>(doc));
     }
     if (process.env.MONGODB_URI) throw new Error("MongoDB disconnected");
-    return readDb().users.find(u => u.username.toLowerCase() === l || u.email.toLowerCase() === l) || null;
+    return toAccount(readDb().users.find(u => u.username.toLowerCase() === l || u.email.toLowerCase() === l));
   },
 
-  createUser: async (user: Omit<User, "id" | "createdAt"> & { passwordHash: string }): Promise<User> => {
+  /** Creates the account only. addMember lets it into a workspace. */
+  createUser: async (user: Omit<Account, "id" | "createdAt"> & { passwordHash: string }): Promise<Account> => {
     const id = genId("usr");
     const newUser = {
       _id: id,
       name: user.name,
       username: user.username,
       email: user.email,
-      role: user.role,
-      status: user.status,
-      teamId: user.teamId,
       passwordHash: user.passwordHash,
+      workspacesReady: true,
       createdAt: new Date().toISOString(),
     };
 
     if (isMongoConnected) {
       const created = await MongoUser.create(newUser as any);
-      return mapMongoDoc<User>(created);
+      return toAccount(mapMongoDoc<User>(created))!;
     } else {
       const db = readDb();
       const localUser = { ...newUser, id };
@@ -498,39 +717,23 @@ export const dbStore = {
   },
 
   updateUserStatus: async (id: string, status: UserStatus): Promise<User | null> => {
-    if (isMongoConnected) {
-      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { status } as any, { returnDocument: "after" } as any);
-      return mapMongoDoc<User>(updated);
-    } else {
-      const db = readDb();
-      const user = db.users.find(u => u.id === id);
-      if (user) { user.status = status; writeDb(db); }
-      return user || null;
-    }
+    const m = await memberships.get(memberId(requiredWorkspace(), id));
+    if (!m) return null;
+    await memberships.update({ workspaceId: m.workspaceId, userId: id }, { status });
+    if (status === UserStatus.APPROVED) await dbStore.addToOrganization(m.organizationId, id);
+    // Access to this workspace ends at once. Someone with another workspace stays signed in there.
+    else if (!(await memberships.find({ userId: id, status: UserStatus.APPROVED })).length) await dbStore.deleteSessionsForUser(id);
+    return dbStore.getUserById(id);
   },
 
   updateUserRole: async (id: string, role: Role): Promise<User | null> => {
-    if (isMongoConnected) {
-      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { role } as any, { returnDocument: "after" } as any);
-      return mapMongoDoc<User>(updated);
-    } else {
-      const db = readDb();
-      const user = db.users.find(u => u.id === id);
-      if (user) { user.role = role; writeDb(db); }
-      return user || null;
-    }
+    await memberships.update({ workspaceId: requiredWorkspace(), userId: id }, { role });
+    return dbStore.getUserById(id);
   },
 
   updateUserTeam: async (id: string, teamId: string | undefined): Promise<User | null> => {
-    if (isMongoConnected) {
-      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { teamId } as any, { returnDocument: "after" } as any);
-      return mapMongoDoc<User>(updated);
-    } else {
-      const db = readDb();
-      const user = db.users.find(u => u.id === id);
-      if (user) { user.teamId = teamId; writeDb(db); }
-      return user || null;
-    }
+    await memberships.update({ workspaceId: requiredWorkspace(), userId: id }, { teamId: teamId ?? "" });
+    return dbStore.getUserById(id);
   },
 
   updateUserPasswordHash: async (id: string, passwordHash: string): Promise<void> => {
@@ -608,7 +811,7 @@ export const dbStore = {
     }
   },
   /** Sets the new password and uses up the token in one step, so a token can never work twice. */
-  consumeResetToken: async (rawToken: string, passwordHash: string): Promise<User | null> => {
+  consumeResetToken: async (rawToken: string, passwordHash: string): Promise<Account | null> => {
     if (typeof rawToken !== "string" || !rawToken) return null;
     const token = hashToken(rawToken);
     const now = new Date().toISOString();
@@ -882,7 +1085,7 @@ export const dbStore = {
   },
 
   /** True while any project, task or comment still shows this uploaded file. */
-  isAssetInUse: async (url: string): Promise<boolean> => {
+  isAssetInUse: (url: string): Promise<boolean> => acrossWorkspaces(async () => {
     if (isMongoConnected) {
       const part = { $regex: escapeRegex(url) };
       const found = await Promise.all([
@@ -894,7 +1097,7 @@ export const dbStore = {
     }
     const { projects, tasks, comments } = readDb();
     return JSON.stringify([projects, tasks, comments]).includes(JSON.stringify(url).slice(1, -1));
-  },
+  }),
 
   // --- COMMENTS ---
   getComments: async (taskId?: string): Promise<Comment[]> => {
@@ -921,14 +1124,7 @@ export const dbStore = {
 
   createComment: async (taskId: string, userId: string, content: string, images: string[] = []): Promise<Comment | null> => {
     const id = genId("cmt");
-    let user: User | null = null;
-
-    if (isMongoConnected) {
-      const u = await MongoUser.findOne({ _id: userId } as any);
-      user = mapMongoDoc<User>(u);
-    } else {
-      user = readDb().users.find(u => u.id === userId) || null;
-    }
+    const user: User | null = await dbStore.getUserById(userId);
 
     if (!user) return null;
 
@@ -1017,15 +1213,14 @@ export const dbStore = {
 
     if (isMongoConnected) {
       const created = await MongoTeam.create(team as any);
-      await MongoUser.updateOne({ _id: leadId } as any, { teamId: id } as any);
+      await dbStore.updateUserTeam(leadId, id);
       return mapMongoDoc<Team>(created);
     } else {
       const db = readDb();
       const localTeam = { ...team, id };
       db.teams.push(localTeam);
-      const lead = db.users.find(u => u.id === leadId);
-      if (lead) lead.teamId = id;
       writeDb(db);
+      await dbStore.updateUserTeam(leadId, id);
       return localTeam;
     }
   },
@@ -1045,13 +1240,13 @@ export const dbStore = {
   deleteTeam: async (id: string): Promise<boolean> => {
     if (isMongoConnected) {
       await MongoTeam.deleteOne({ _id: id } as any);
-      await MongoUser.updateMany({ teamId: id } as any, { $unset: { teamId: "" } } as any);
+      await memberships.update({ workspaceId: requiredWorkspace(), teamId: id }, { teamId: "" });
       return true;
     } else {
       const db = readDb();
       db.teams = db.teams.filter(t => t.id !== id);
-      db.users.forEach(u => { if (u.teamId === id) u.teamId = undefined; });
       writeDb(db);
+      await memberships.update({ workspaceId: requiredWorkspace(), teamId: id }, { teamId: "" });
       return true;
     }
   },
@@ -1092,6 +1287,13 @@ export const dbStore = {
     }
   },
 
+  /** Unread notifications of one person, counted per workspace. */
+  countUnread: async (userId: string, workspaceIds: string[]): Promise<Record<string, number>> => {
+    const counts = await Promise.all(workspaceIds.map((id) => inWorkspace(id, async () =>
+      isMongoConnected ? await MongoNotification.countDocuments({ userId, isRead: { $ne: true } } as any) : readDb().notifications.filter((n) => n.userId === userId && !n.isRead).length)));
+    return Object.fromEntries(workspaceIds.map((id, i) => [id, counts[i]]));
+  },
+
   markNotificationAsRead: async (id: string, userId: string): Promise<Notification | null> => {
     if (isMongoConnected) {
       const updated = await MongoNotification.findOneAndUpdate({ _id: id, userId } as any, { isRead: true } as any, { returnDocument: "after" } as any);
@@ -1129,6 +1331,16 @@ export const dbStore = {
       return activities.filter(a => a.projectId === projectId).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }
     return activities.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  },
+
+  /** One page of everything that happened in the current workspace, newest first. */
+  getActivityPage: async (skip: number, limit: number): Promise<{ rows: Activity[]; total: number }> => {
+    if (isMongoConnected) {
+      const [docs, total] = await Promise.all([MongoActivity.find({} as any).sort({ createdAt: -1, _id: 1 }).skip(skip).limit(limit), MongoActivity.countDocuments({} as any)]);
+      return { rows: mapMongoDocs<Activity>(docs), total };
+    }
+    const all = await dbStore.getActivities();
+    return { rows: all.slice(skip, skip + limit), total: all.length };
   },
 
   createActivity: async (projectId: string, userId: string, userName: string, action: string, details: string): Promise<Activity> => {
@@ -1215,6 +1427,20 @@ export const dbStore = {
     return invite;
   },
 
+  /** For someone holding an invitation link, who is not in the workspace yet. The link itself is the secret. */
+  getInvitationByLink: (id: string): Promise<(Invitation & { workspaceId: string }) | null> => acrossWorkspaces(() => dbStore.getInvitationById(id)),
+
+  /** Deletes a workspace that has no projects, with what is left in it. The caller checks that first. */
+  deleteWorkspace: async (id: string): Promise<void> => {
+    await inWorkspace(id, async () => {
+      if (isMongoConnected) for (const model of [MongoTeam, MongoProject, MongoTask, MongoComment, MongoNotification, MongoActivity, MongoInvitation]) await model.deleteMany({} as any);
+      else { const db: any = readDb(); for (const key of WORKSPACE_LISTS) db[key] = []; writeDb(db); }
+    });
+    await memberships.remove({ workspaceId: id });
+    if (isMongoConnected) { await MongoWorkspaceMeta.deleteOne({ _id: id } as any); await MongoWorkspace.deleteOne({ _id: id } as any); }
+    else await workspaces.remove({ id });
+  },
+
   createInvitation: async (invitation: Omit<Invitation, "status" | "usedCount" | "createdAt" | "expiresAt"> & { expiresAt: string }): Promise<Invitation> => {
     const defaultInvitation: Invitation = {
       ...invitation,
@@ -1281,29 +1507,21 @@ export const dbStore = {
   },
 
   getWorkspaceRecentAssignees: async (): Promise<string[]> => {
-    if (isMongoConnected) {
-      const doc = await MongoWorkspaceMeta.findOne({ _id: "singleton" } as any);
-      return doc?.recentAssignees ?? [];
-    }
-    return readDb().workspaceRecentAssignees || [];
+    const id = requiredWorkspace();
+    if (isMongoConnected) return (await MongoWorkspaceMeta.findOne({ _id: id } as any))?.recentAssignees ?? [];
+    return readDb().recentAssignees?.[id] ?? [];
   },
 
   addWorkspaceRecentAssignees: async (ids: string[]): Promise<void> => {
     if (ids.length === 0) return;
+    const id = requiredWorkspace();
+    const existing: string[] = await dbStore.getWorkspaceRecentAssignees();
+    const recentAssignees = [...ids, ...existing.filter((old) => !ids.includes(old))].slice(0, 25);
     if (isMongoConnected) {
-      const doc = await MongoWorkspaceMeta.findOne({ _id: "singleton" } as any);
-      const existing = doc?.recentAssignees ?? [];
-      const merged = [...ids, ...existing.filter((id: string) => !ids.includes(id))].slice(0, 25);
-      await MongoWorkspaceMeta.findOneAndUpdate(
-        { _id: "singleton" } as any,
-        { $set: { recentAssignees: merged } } as any,
-        { upsert: true } as any
-      );
+      await MongoWorkspaceMeta.findOneAndUpdate({ _id: id } as any, { $set: { recentAssignees } } as any, { upsert: true } as any);
     } else {
       const db = readDb();
-      const existing = db.workspaceRecentAssignees || [];
-      const merged = [...ids, ...existing.filter((id: string) => !ids.includes(id))].slice(0, 25);
-      db.workspaceRecentAssignees = merged;
+      db.recentAssignees = { ...db.recentAssignees, [id]: recentAssignees };
       writeDb(db);
     }
   },

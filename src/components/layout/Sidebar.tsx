@@ -1,8 +1,9 @@
 import React, { useRef } from "react";
-import { Bell, CheckSquare, FolderKanban, LayoutDashboard, Trash2, UserCheck, Users, X } from "lucide-react";
+import { Bell, Building2, CheckSquare, FolderKanban, History, LayoutDashboard, Trash2, UserCheck, Users, X } from "lucide-react";
 import { useUIStore } from "../../store/ui-store.js";
 import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { cx } from "../../lib/cx.js";
+import { isAdmin } from "../../lib/permissions.js";
 import { IconButton } from "../ui/Button.js";
 import { Logo } from "./Logo.js";
 
@@ -28,7 +29,9 @@ export function Sidebar() {
     { label: "Workspace", items: [
       { path: "teams", label: "Teams", icon: Users },
       ...(canManagePeople ? [{ path: "users", label: "Members", icon: UserCheck }] : []),
+      ...(isAdmin(user) ? [{ path: "activity", label: "Activity log", icon: History }] : []),
       { path: "trash", label: "Trash", icon: Trash2 },
+      { path: "workspaces", label: "Workspaces", icon: Building2 },
     ] },
   ];
 

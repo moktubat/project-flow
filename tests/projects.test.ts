@@ -49,7 +49,7 @@ test("moves made at the same moment are recorded once", async () => {
   assert.equal(saved.statusHistory.length, 2);
 });
 test("a task saved before finish dates existed still opens and moves", async () => {
-  await app.db.collection("tasks").insertOne({ _id: "tsk_old" as any, projectId: project.id, title: "Old", status: "Done", priority: "Low", category: "QA", dueDate: "2025-01-01", assignees: [], timeLogs: [] } as any);
+  await app.db.collection("tasks").insertOne({ _id: "tsk_old" as any, workspaceId: "ws_main", projectId: project.id, title: "Old", status: "Done", priority: "Low", category: "QA", dueDate: "2025-01-01", assignees: [], timeLogs: [] } as any);
   assert.equal((await app.call("GET", "/api/tasks/tsk_old", undefined, owner.cookie)).body.completedAt, undefined);
   assert.equal((await move("tsk_old", "To Do")).status, 200);
   assert.ok((await move("tsk_old", "Done")).body.completedAt);
@@ -68,7 +68,7 @@ test("a project moves through its stages, with the completion date and activity"
   assert.equal((await put({ stage: "Active" }, outsider)).status, 403);
 });
 test("a project saved before stages existed can be given one", async () => {
-  await app.db.collection("projects").insertOne({ _id: "proj_old" as any, name: "Old", priority: "Low", ownerId: owner.id, members: [], tags: [], files: [] } as any);
+  await app.db.collection("projects").insertOne({ _id: "proj_old" as any, workspaceId: "ws_main", name: "Old", priority: "Low", ownerId: owner.id, members: [], tags: [], files: [] } as any);
   assert.equal((await app.call("GET", "/api/projects/proj_old", undefined, owner.cookie)).body.stage, undefined);
   assert.equal((await app.call("PUT", "/api/projects/proj_old", { stage: "On hold" }, owner.cookie)).body.stage, "On hold");
 });

@@ -87,9 +87,9 @@ function MemberActions({ user, onChanged }: { user: User; onChanged: () => Promi
     try { await action(); await onChanged(); notify(message); } catch (e) { notifyError(e); } finally { setBusy(false); }
   };
   const setStatus = (status: UserStatus, message: string) => run(() => apiSend(`/api/users/${user.id}/status`, "PUT", { status }), message);
-  const deactivate = async () => { if (await askToConfirm({ title: `Deactivate ${user.name}?`, body: "They will be signed out and can't sign in until someone activates them again. Their work stays.", action: "Deactivate" })) await setStatus(UserStatus.INACTIVE, `${user.name} was deactivated.`); };
+  const deactivate = async () => { if (await askToConfirm({ title: `Deactivate ${user.name}?`, body: "They can't open this workspace until someone activates them again. Their work stays.", action: "Deactivate" })) await setStatus(UserStatus.INACTIVE, `${user.name} was deactivated.`); };
   const deny = async () => { if (await askToConfirm({ title: `Deny ${user.name}?`, body: "They won't be able to sign in. You can still approve them later.", action: "Deny" })) await setStatus(UserStatus.REJECTED, `${user.name} was denied.`); };
-  const remove = async () => { if (await askToConfirm({ title: `Delete ${user.name}?`, body: "The account is deleted for good. This can't be undone. To keep it, deactivate it instead.", action: "Delete account" })) await run(() => apiSend(`/api/users/${user.id}`, "DELETE"), `${user.name} was deleted.`); };
+  const remove = async () => { if (await askToConfirm({ title: `Remove ${user.name}?`, body: "They lose access to this workspace. If they are in no other workspace, their account is deleted for good. To keep it, deactivate them instead.", action: "Remove" })) await run(() => apiSend(`/api/users/${user.id}`, "DELETE"), `${user.name} was removed.`); };
 
   return (
     <div className="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -97,7 +97,7 @@ function MemberActions({ user, onChanged }: { user: User; onChanged: () => Promi
         ? <Button variant="outline" size="sm" disabled={busy} onClick={deactivate}>Deactivate</Button>
         : <Button variant="secondary" size="sm" disabled={busy} onClick={() => setStatus(UserStatus.APPROVED, `${user.name} can now sign in.`)}>{user.status === UserStatus.INACTIVE ? "Activate" : "Approve"}</Button>}
       {user.status === UserStatus.PENDING && <Button variant="outline" size="sm" disabled={busy} onClick={deny}>Deny</Button>}
-      {isAdmin(self) && <IconButton icon={Trash2} label={`Delete ${user.name}`} danger disabled={busy} onClick={remove} />}
+      {isAdmin(self) && <IconButton icon={Trash2} label={`Remove ${user.name}`} danger disabled={busy} onClick={remove} />}
     </div>
   );
 }

@@ -11,7 +11,7 @@ import bcrypt from "bcrypt";
 import cors from "cors";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import helmet from "helmet";
-import { dbStore, waitForDbReady } from "./server/db.js";
+import { dbStore, waitForDbReady, memberId, memberships, organizationMembers, workspaces } from "./server/db.js";
 import { Role, UserStatus, canGrantRole } from "./src/types/index.js";
 import {
   RequestError, assertCanGrant, assertCanManage, hasOperatorKey, hashToken, ids, imageUrls, projectFields, publicUser, taskFields, text, webUrl,
@@ -25,6 +25,8 @@ import {
   isCloudinaryConfigured,
 } from "./server/integrations.js";
 import cookieParser from "cookie-parser";
+import { acrossWorkspaces, currentWorkspace, inWorkspace, MAIN_ORGANIZATION, MAIN_WORKSPACE } from "./server/tenant.js";
+import { describeWorkspace, openMemberships, workspaceRoutes } from "./server/workspaces.js";
 
 // ─── Startup environment guard ────────
 
@@ -172,9 +174,19 @@ function asyncHandler(fn: AsyncRouteHandler) {
   };
 }
 
+/** Each workspace stores its files in a folder of its own. */
+const workspaceFolder = () => `${CLOUDINARY_FOLDER}/${currentWorkspace()}`;
+/** Files from before workspaces existed are not in a workspace folder. They belong to the main workspace. */
+function ownsAsset(url: string): boolean {
+  const at = url.indexOf(`/${CLOUDINARY_FOLDER}/`);
+  if (at < 0) return false;
+  const folder = url.slice(at + CLOUDINARY_FOLDER.length + 2).match(/^(ws_[a-z0-9]+)\//)?.[1];
+  return (folder ?? MAIN_WORKSPACE) === currentWorkspace();
+}
+
 /** Deletes an uploaded file from Cloudinary, unless something still shows it. Call after the reference is removed. */
 async function deleteUnusedAsset(url: string | undefined): Promise<boolean> {
-  if (!url?.includes(`/${CLOUDINARY_FOLDER}/`) || await dbStore.isAssetInUse(url)) return false;
+  if (!url || !ownsAsset(url) || await dbStore.isAssetInUse(url)) return false;
   return deleteFromCloudinary(url).catch((e) => { console.error("[CLOUDINARY] delete failed:", e?.message ?? e); return false; });
 }
 
@@ -185,22 +197,22 @@ async function runTrashAutoCleanup() {
   const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
   console.log(`[GARBAGE COLLECTION] Scanning for items soft-deleted before ${fifteenDaysAgo.toISOString()}`);
   try {
-    const trashedProjects = await dbStore.getTrashedProjects();
-    for (const proj of trashedProjects) {
+    const trashedProjects: any[] = await acrossWorkspaces(() => dbStore.getTrashedProjects());
+    for (const proj of trashedProjects) await inWorkspace(proj.workspaceId, async () => {
       if (proj.deletedAt && new Date(proj.deletedAt) < fifteenDaysAgo) {
         console.log(`[GARBAGE COLLECTION] Permanently purging project ${proj.id}`);
         await dbStore.deleteProjectPermanent(proj.id);
         for (const url of [proj.coverImageUrl, ...(proj.files ?? []).map((f: any) => f.url)]) await deleteUnusedAsset(url);
       }
-    }
+    });
 
-    const trashedTasks = await dbStore.getTrashedTasks();
-    for (const t of trashedTasks) {
+    const trashedTasks: any[] = await acrossWorkspaces(() => dbStore.getTrashedTasks());
+    for (const t of trashedTasks) await inWorkspace(t.workspaceId, async () => {
       if (t.deletedAt && new Date(t.deletedAt) < fifteenDaysAgo) {
         console.log(`[GARBAGE COLLECTION] Permanently purging task ${t.id}`);
         await dbStore.deleteTaskPermanent(t.id);
       }
-    }
+    });
   } catch (err) {
     console.error("[GARBAGE COLLECTION] Error inside periodic vacuum job:", err);
   }
@@ -334,34 +346,61 @@ async function buildApp() {
 
   // ─── Auth middleware ──────
   /** Records a security event. */
-  const audit = (req: express.Request, action: string, about: { actorId?: string; targetId?: string; detail?: string } = {}) =>
+  const audit = (req: express.Request, action: string, about: { actorId?: string; targetId?: string; detail?: string; workspaceId?: string; organizationId?: string } = {}) =>
     dbStore.audit({ action, actorId: (req as any).user?.id, ip: req.ip, ...about });
 
-  const authenticateUser = asyncHandler(async (req, res, next) => {
+  /** Finds out who is asking. Answers the request itself, and returns null, when nobody valid is. */
+  async function readSession(req: express.Request, res: express.Response) {
     const token = req.cookies?.session_token || req.headers.authorization?.split(" ")[1];
 
     if (!token) {
       res.status(401).json({ error: "Unauthorized. Missing token." });
-      return;
+      return null;
     }
     const session = await dbStore.getSession(token);
     if (!session || new Date(session.expiresAt) < new Date()) {
       if (session) await dbStore.deleteSession(token);
       res.status(401).json({ error: "Session expired or invalid." });
-      return;
+      return null;
     }
-    const user = await dbStore.getUserById(session.userId);
-    if (!user) {
+    const account = await dbStore.getAccountById(session.userId);
+    if (!account) {
       res.status(401).json({ error: "User not found." });
-      return;
+      return null;
     }
-    if (user.status !== UserStatus.APPROVED) {
-      res.status(403).json({ error: `Access Denied. Your account is currently ${user.status}.` });
-      return;
+    const { all, open } = await openMemberships(account.id);
+    if (!open.length) {
+      res.status(403).json({ error: `Access Denied. Your account is currently ${all[0]?.status ?? "without a workspace"}.` });
+      return null;
     }
-    (req as any).user = user;
     (req as any).sessionToken = token;
+    return { account, open };
+  }
+
+  /** For what belongs to the account and not to one workspace. req.user has no role here. */
+  const authenticateAccount = asyncHandler(async (req, res, next) => {
+    const session = await readSession(req, res);
+    if (!session) return;
+    (req as any).user = session.account;
     next();
+  });
+
+  /**
+   * Opens the workspace named in the X-Workspace-Id header, or the person's first one. From here on req.user has the
+   * role they have in that workspace, and the database only answers for that workspace.
+   */
+  const authenticateUser = asyncHandler(async (req, res, next) => {
+    const session = await readSession(req, res);
+    if (!session) return;
+    const wanted = req.headers["x-workspace-id"];
+    const membership = wanted ? session.open.find((m) => m.workspaceId === wanted) : session.open[0];
+    if (!membership) {
+      res.status(403).json({ error: "You don't have access to this workspace.", code: "WORKSPACE_UNAVAILABLE" });
+      return;
+    }
+    (req as any).user = dbStore.withMembership(session.account, membership);
+    (req as any).membership = membership;
+    inWorkspace(membership.workspaceId, next);
   });
 
   /** Loads a task and checks that the caller can open its project. */
@@ -430,6 +469,23 @@ async function buildApp() {
 
   // --- API ROUTES ---
 
+  workspaceRoutes(app, { signedIn: authenticateAccount, handler: asyncHandler as any, audit });
+
+  /** Loads an invitation that this email address can still use, or explains why not. */
+  async function usableInvitation(req: express.Request, link: unknown, email: string) {
+    const invite: any = await dbStore.getInvitationByLink(text(link, "Invitation", 200));
+    if (!invite || invite.status !== "active") throw new RequestError(400, "Invitation is invalid, expired, or already used up.");
+    if (invite.email && invite.email.trim().toLowerCase() !== email.toLowerCase()) throw new RequestError(403, "This invitation was sent to a different email address.");
+    // Checked again here, because the person who made the invitation may have lost their access since.
+    const creator = await inWorkspace(invite.workspaceId, () => dbStore.getUserById(invite.createdBy));
+    if (!creator || creator.status !== UserStatus.APPROVED || invite.role === Role.SUPER_ADMIN || !canGrantRole(creator.role, invite.role)) {
+      await audit(req, "invitation.refused", { targetId: invite.createdBy, detail: String(invite.role), workspaceId: invite.workspaceId });
+      throw new RequestError(403, "This invitation can no longer be used. Ask an administrator for a new one.");
+    }
+    return invite;
+  }
+  const organizationOf = async (workspaceId: string) => (await workspaces.get(workspaceId))!.organizationId;
+
   // ─── Auth ─────
   const checkNewPassword = (password: unknown) => {
     if (typeof password !== "string" || password.length < 8) throw new RequestError(400, "Password must be at least 8 characters.");
@@ -457,33 +513,15 @@ async function buildApp() {
     }
     checkNewPassword(password);
 
-    const existing = await dbStore.getUserByUsernameOrEmail(username) || await dbStore.getUserByUsernameOrEmail(email);
+    const existing = await dbStore.getAccountByLogin(username) || await dbStore.getAccountByLogin(email);
     if (existing) {
       res.status(400).json({ error: "Username or email already exists." });
       return;
     }
 
-    let invite: any = null;
-    if (inviteToken) {
-      invite = await dbStore.getInvitationById(text(inviteToken, "Invitation", 200));
-      if (!invite || invite.status !== "active") {
-        res.status(400).json({ error: "Invitation is invalid, expired, or already used up." });
-        return;
-      }
-      if (invite.email && invite.email.trim().toLowerCase() !== email.toLowerCase()) {
-        res.status(403).json({ error: "This invitation was sent to a different email address." });
-        return;
-      }
-      // Checked again here, because the person who made the invitation may have lost their access since.
-      const creator = await dbStore.getUserById(invite.createdBy);
-      if (!creator || creator.status !== UserStatus.APPROVED || invite.role === Role.SUPER_ADMIN || !canGrantRole(creator.role, invite.role)) {
-        await audit(req, "invitation.refused", { targetId: invite.createdBy, detail: String(invite.role) });
-        res.status(403).json({ error: "This invitation can no longer be used. Ask an administrator for a new one." });
-        return;
-      }
-    }
+    const invite = inviteToken ? await usableInvitation(req, inviteToken, email) : null;
 
-    const existingUsersCount = (await dbStore.getUsers()).length;
+    const existingUsersCount = await dbStore.countAccounts();
     let bootstrapSuperAdmin = false;
     if (existingUsersCount === 0) {
       const providedToken = typeof req.body.setupToken === "string" ? req.body.setupToken : "";
@@ -502,22 +540,28 @@ async function buildApp() {
     }
 
     const passwordHash = await hashPassword(password);
-    if (invite && !(await dbStore.useInvitation(invite.id))) {
+    if (invite && !(await inWorkspace(invite.workspaceId, () => dbStore.useInvitation(invite.id)))) {
       res.status(400).json({ error: "Invitation is invalid, expired, or already used up." });
       return;
     }
-    const user = await dbStore.createUser({
-      name,
-      username,
-      email,
-      passwordHash,
-      role: bootstrapSuperAdmin
-        ? Role.SUPER_ADMIN
-        : invite?.role ?? Role.JUNIOR,
-      status: bootstrapSuperAdmin || invite ? UserStatus.APPROVED : UserStatus.PENDING,
-      teamId: invite?.teamId,
-    });
-    await audit(req, bootstrapSuperAdmin ? "setup.super_admin_created" : "user.registered", { actorId: user.id, detail: user.role });
+    // Without an invitation, a request goes to the main workspace and waits there for approval.
+    const workspaceId = invite?.workspaceId ?? MAIN_WORKSPACE;
+    const account = await dbStore.createUser({ name, username, email, passwordHash });
+    try {
+      if (bootstrapSuperAdmin) await dbStore.addToOrganization(MAIN_ORGANIZATION, account.id, "OWNER");
+      const organizationId = await organizationOf(workspaceId);
+      await inWorkspace(workspaceId, () => dbStore.addMember(account.id, {
+        role: bootstrapSuperAdmin ? Role.SUPER_ADMIN : invite?.role ?? Role.JUNIOR,
+        status: bootstrapSuperAdmin || invite ? UserStatus.APPROVED : UserStatus.PENDING,
+        teamId: invite?.teamId,
+        organizationId,
+      }));
+    } catch (e) {
+      await dbStore.deleteUser(account.id);
+      throw e;
+    }
+    const user = await inWorkspace(workspaceId, () => dbStore.getUserById(account.id));
+    await audit(req, bootstrapSuperAdmin ? "setup.super_admin_created" : "user.registered", { actorId: user.id, detail: user.role, workspaceId });
 
     const isAutoApproved = user.status === UserStatus.APPROVED;
 
@@ -559,7 +603,7 @@ async function buildApp() {
       }
     }
 
-    const user = await dbStore.getUserByUsernameOrEmail(login);
+    const user = await dbStore.getAccountByLogin(login);
     const passwordOk = await verifyPassword(password, (user as any)?.passwordHash ?? DUMMY_HASH);
 
     if (!user || !passwordOk) {
@@ -568,8 +612,9 @@ async function buildApp() {
       res.status(400).json({ error: "Invalid credentials." });
       return;
     }
-    if (user.status !== UserStatus.APPROVED) {
-      res.status(403).json({ error: `Account is ${user.status}.` });
+    const { all, open } = await openMemberships(user.id);
+    if (!open.length) {
+      res.status(403).json({ error: `Account is ${all[0]?.status ?? "not in any workspace"}.` });
       return;
     }
 
@@ -581,16 +626,16 @@ async function buildApp() {
     const token = await createSessionForUser(user.id);
     res.cookie("session_token", token, { ...SESSION_COOKIE, maxAge: SESSION_TTL_MS });
     await audit(req, "login.succeeded", { actorId: user.id });
-    res.json({ message: "Login successful.", user: publicUser(user) });
+    res.json({ message: "Login successful.", user: publicUser(dbStore.withMembership(user, open[0])), workspace: await describeWorkspace(open[0]) });
   }));
 
-  app.post("/api/auth/logout", authenticateUser, asyncHandler(async (req, res) => {
+  app.post("/api/auth/logout", authenticateAccount, asyncHandler(async (req, res) => {
     await dbStore.deleteSession((req as any).sessionToken);
     res.clearCookie("session_token", SESSION_COOKIE);
     res.json({ success: true });
   }));
 
-  app.post("/api/auth/logout-all", authenticateUser, asyncHandler(async (req, res) => {
+  app.post("/api/auth/logout-all", authenticateAccount, asyncHandler(async (req, res) => {
     const caller = (req as any).user;
     await dbStore.deleteSessionsForUser(caller.id);
     await audit(req, "sessions.ended");
@@ -598,9 +643,9 @@ async function buildApp() {
     res.json({ success: true, message: "Logged out from all devices." });
   }));
 
-  app.get("/api/auth/session", authenticateUser, async (req, res) => {
-    res.json({ user: publicUser((req as any).user) });
-  });
+  app.get("/api/auth/session", authenticateUser, asyncHandler(async (req, res) => {
+    res.json({ user: publicUser((req as any).user), workspace: await describeWorkspace((req as any).membership) });
+  }));
 
   app.post("/api/auth/forgot-password", authLimiter, asyncHandler(async (req, res) => {
     const { email } = req.body;
@@ -608,7 +653,7 @@ async function buildApp() {
 
     // The answer and the time it takes are the same whether or not the account exists.
     const sendLink = async () => {
-      const user = await dbStore.getUserByUsernameOrEmail(email.slice(0, 254));
+      const user = await dbStore.getAccountByLogin(email.slice(0, 254));
       if (!user) return;
       const token = crypto.randomBytes(32).toString("hex");
       const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString(); // 1 hour
@@ -652,6 +697,13 @@ async function buildApp() {
   }));
 
   // ─── Users ─────
+  /** Someone who runs the organization can always let themselves back in, so taking them out of one workspace would not hold. */
+  async function assertNotRunningOrganization(req: express.Request, userId: string) {
+    const { organizationId } = (req as any).membership;
+    const own = await organizationMembers.get(memberId(organizationId, userId));
+    if (own && own.role !== "MEMBER") throw new RequestError(409, "This person runs the organization. An owner has to change their organization role to member first, on the Workspaces page.");
+  }
+
   app.get("/api/users", authenticateUser, asyncHandler(async (req, res) => {
     const { page, limit, skip } = getPagination(req.query);
     const manager = isManagerRole((req as any).user.role);
@@ -681,8 +733,8 @@ async function buildApp() {
       return;
     }
     assertCanManage(caller, target);
+    if (status !== UserStatus.APPROVED) await assertNotRunningOrganization(req, target.id);
     const updated = await dbStore.updateUserStatus(target.id, status);
-    if (status !== UserStatus.APPROVED) await dbStore.deleteSessionsForUser(target.id);
     await audit(req, "user.status_changed", { targetId: target.id, detail: `${target.status} to ${status}` });
     await notify(
       req.params.id,
@@ -790,8 +842,9 @@ async function buildApp() {
     const target = await dbStore.getUserById(req.params.id);
     if (!target) return res.status(404).json({ error: "User not found." });
     assertCanManage(caller, target);
-    await dbStore.deleteUser(target.id);
-    await audit(req, "user.deleted", { targetId: target.id, detail: target.role });
+    await assertNotRunningOrganization(req, target.id);
+    const { accountDeleted } = await dbStore.removeMember(target.id);
+    await audit(req, accountDeleted ? "user.deleted" : "member.removed", { targetId: target.id, detail: `${target.name}, ${target.role}` });
 
     res.json({ success: true });
   }));
@@ -799,7 +852,20 @@ async function buildApp() {
   // Security events, newest first.
   app.get("/api/audit-logs", authenticateUser, asyncHandler(async (req, res) => {
     if (!isAdminRole((req as any).user.role)) return res.status(403).json({ error: "Only administrators can read the security log." });
-    res.json({ data: await dbStore.getAuditLogs(Math.min(500, Math.max(1, Number(req.query.limit) || 100))) });
+    const { organizationId, userId } = (req as any).membership;
+    const own = await organizationMembers.get(memberId(organizationId, userId));
+    const events: any[] = await dbStore.getAuditLogs(Math.min(500, Math.max(1, Number(req.query.limit) || 100)), own && own.role !== "MEMBER" ? organizationId : undefined);
+    const names = new Map((await dbStore.getAccounts([...new Set(events.flatMap((e) => [e.actorId, e.targetId]).filter(Boolean))])).map((a: any) => [a.id, a.name]));
+    res.json({ data: events.map((e) => ({ ...e, actorName: names.get(e.actorId), targetName: names.get(e.targetId) })) });
+  }));
+
+  // What people did in this workspace, newest first.
+  app.get("/api/workspace/activity", authenticateUser, asyncHandler(async (req, res) => {
+    if (!isAdminRole((req as any).user.role)) return res.status(403).json({ error: "Only administrators can read the activity log." });
+    const { page, limit, skip } = getPagination(req.query);
+    const [{ rows, total }, projects] = await Promise.all([dbStore.getActivityPage(skip, limit), dbStore.getProjects(true)]);
+    const names = new Map(projects.map((p: any) => [p.id, p.name]));
+    res.json({ data: rows.map((a: any) => ({ ...a, projectName: names.get(a.projectId) })), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   }));
 
   // ─── Projects ──────
@@ -1578,6 +1644,7 @@ async function buildApp() {
     const lead = await dbStore.getUserById(leadId);
     if (!lead) throw new RequestError(400, "The team lead no longer exists.");
     const team = await dbStore.createTeam(text(name, "Team name", 100, true), text(description, "Description", 2000), lead.id);
+    await audit(req, "team.created", { targetId: team.id, detail: team.name });
     res.status(201).json(team);
   }));
 
@@ -1601,6 +1668,7 @@ async function buildApp() {
       ...(description !== undefined ? { description: text(description, "Description", 2000) } : {}),
       ...(leadId ? { leadId } : {}),
     });
+    await audit(req, "team.updated", { targetId: team.id, detail: updated.name });
 
     res.json(updated);
   }));
@@ -1611,7 +1679,10 @@ async function buildApp() {
       res.status(403).json({ error: "Access Denied. Only workspace administrators or project managers can disband teams." });
       return;
     }
-    await dbStore.deleteTeam(req.params.id);
+    const team = await dbStore.getTeamById(req.params.id);
+    if (!team) throw new RequestError(404, "Team not found.");
+    await dbStore.deleteTeam(team.id);
+    await audit(req, "team.deleted", { targetId: team.id, detail: team.name });
     res.json({ success: true });
   }));
 
@@ -1671,7 +1742,7 @@ async function buildApp() {
   }));
 
   app.get("/api/invitations/validate/:token", inviteValidateLimiter, asyncHandler(async (req, res) => {
-    const invite = await dbStore.getInvitationById(req.params.token);
+    const invite = await dbStore.getInvitationByLink(req.params.token);
     if (!invite) {
       res.status(404).json({ valid: false, error: "Invitation not found." });
       return;
@@ -1687,8 +1758,24 @@ async function buildApp() {
         teamId: invite.teamId,
         teamName: invite.teamName,
         email: invite.email,
+        workspaceName: (await workspaces.get(invite.workspaceId))?.name,
       },
     });
+  }));
+
+  /** Joins another workspace with an account that exists already. */
+  app.post("/api/invitations/:id/accept", inviteValidateLimiter, authenticateAccount, asyncHandler(async (req, res) => {
+    const account = (req as any).user;
+    const invite = await usableInvitation(req, req.params.id, account.email);
+    const { workspaceId } = invite;
+    // Checked before the invitation is used up. An old link must not undo a deactivation either.
+    const existing = await memberships.get(memberId(workspaceId, account.id));
+    if (existing) throw new RequestError(409, existing.status === UserStatus.APPROVED ? "You are in this workspace already." : "An administrator of this workspace has to approve you.");
+    if (!(await inWorkspace(workspaceId, () => dbStore.useInvitation(invite.id)))) throw new RequestError(400, "Invitation is invalid, expired, or already used up.");
+    const organizationId = await organizationOf(workspaceId);
+    await inWorkspace(workspaceId, () => dbStore.addMember(account.id, { role: invite.role, status: UserStatus.APPROVED, teamId: invite.teamId, organizationId }));
+    await audit(req, "member.joined", { workspaceId, targetId: account.id, detail: invite.role });
+    res.json({ success: true, workspaceId });
   }));
 
   app.post("/api/invitations/:id/revoke", authenticateUser, asyncHandler(async (req, res) => {
@@ -1755,7 +1842,7 @@ async function buildApp() {
       return;
     }
     try {
-      const result = await uploadToCloudinary(base64Data, filename, CLOUDINARY_FOLDER);
+      const result = await uploadToCloudinary(base64Data, filename, workspaceFolder());
       res.status(201).json({ url: result.url });
     } catch (err: any) {
       res.status(502).json({ error: "The file could not be stored. Please try again." });
@@ -1763,18 +1850,18 @@ async function buildApp() {
   }));
 
   app.post("/api/cloudinary/sign", authenticateUser, uploadLimiter, asyncHandler(async (req, res) => {
-    const sig = generateUploadSignature(CLOUDINARY_FOLDER);
+    const sig = generateUploadSignature(workspaceFolder());
     if (!sig) {
       res.status(503).json({ error: "Cloudinary is not configured on this server." });
       return;
     }
-    res.json({ ...sig, folder: CLOUDINARY_FOLDER });
+    res.json({ ...sig, folder: workspaceFolder() });
   }));
 
   app.post("/api/cloudinary/delete", authenticateUser, asyncHandler(async (req, res) => {
     if (!isManagerRole((req as any).user.role)) throw new RequestError(403, "Only Admins or Project Managers can delete stored files.");
     const url = webUrl(req.body.url, "File link");
-    if (!url.includes(`/${CLOUDINARY_FOLDER}/`)) {
+    if (!ownsAsset(url)) {
       res.status(400).json({ error: "URL is not a managed ProjectFlow asset." });
       return;
     }
@@ -1920,12 +2007,12 @@ async function buildApp() {
     const { project, task } = await openTrashed(caller, req.params.type, req.params.id);
     if (task) {
       await dbStore.deleteTaskPermanent(task.id);
-      await audit(req, "task.deleted_forever", { targetId: task.id });
+      await audit(req, "task.deleted_forever", { targetId: task.id, detail: task.title });
       res.json({ success: true, message: "Task card and logged comments deleted permanently." });
     } else {
       await dbStore.deleteProjectPermanent(project.id);
       for (const url of [project.coverImageUrl, ...(project.files ?? []).map((f: any) => f.url)]) await deleteUnusedAsset(url);
-      await audit(req, "project.deleted_forever", { targetId: project.id });
+      await audit(req, "project.deleted_forever", { targetId: project.id, detail: project.name });
       res.json({ success: true, message: "Project and linked Cloudinary documents permanently deleted." });
     }
   }));

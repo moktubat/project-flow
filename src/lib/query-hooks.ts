@@ -13,12 +13,15 @@ export function useApiQuery<T = any>(
         enabled?: boolean;
         fallbackError?: string;
         select?: (raw: any) => T;
+        /** Asks again after this many milliseconds, while the page is visible. */
+        refetchInterval?: number;
     } = {}
 ) {
-    const { enabled = url != null, fallbackError = "Request failed.", select } = opts;
+    const { enabled = url != null, fallbackError = "Request failed.", select, refetchInterval } = opts;
     return useQuery<T>({
         queryKey,
         enabled,
+        refetchInterval,
         queryFn: async () => {
             const res = await fetch(url as string, { credentials: "include" });
             const data = await parseOrThrow(res, fallbackError);

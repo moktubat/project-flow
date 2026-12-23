@@ -1,15 +1,18 @@
 import { create } from "zustand";
-import { User, Notification } from "../types/index.js";
+import { CurrentWorkspace, User, Notification } from "../types/index.js";
 import { queryClient } from "../lib/query-client.js";
+import { rememberWorkspace } from "../lib/workspace.js";
 import { notify } from "./feedback-store.js";
 
 interface UIState {
+  /** The person signed in, with the role they have in the open workspace. */
   user: User | null;
+  workspace: CurrentWorkspace | null;
   currentPath: string;
   notifications: Notification[];
   sidebarOpen: boolean;
 
-  setSession: (user: User | null) => void;
+  setSession: (user: User | null, workspace?: CurrentWorkspace | null) => void;
   /** Clears this browser only. Used when the server says the session is over. */
   logout: () => void;
   /** Ends the session on the server, then clears this browser. */
@@ -34,27 +37,30 @@ export const useUIStore = create<UIState>((set) => ({
     } catch { return null; }
   })(),
 
+  workspace: null,
   currentPath: getPathFromHash(),
   notifications: [],
   sidebarOpen: false,
 
-  setSession: (user) => {
+  setSession: (user, workspace = null) => {
     if (user) {
       // Keep only what the pages show. Older versions of the server sent the password hash too.
       const { id, name, username, email, role, status, teamId, createdAt } = user;
       user = { id, name, username, email, role, status, teamId, createdAt };
       localStorage.setItem("projectflow_user", JSON.stringify(user));
+      if (workspace) rememberWorkspace(workspace.id);
     } else {
       localStorage.removeItem("projectflow_user");
     }
-    set({ user });
+    set({ user, workspace });
   },
 
   logout: () => {
     localStorage.removeItem("projectflow_user");
     // The next person on this browser must not see what was loaded for this one.
     queryClient.clear();
-    set({ user: null, currentPath: "login", notifications: [], sidebarOpen: false });
+    rememberWorkspace(null);
+    set({ user: null, workspace: null, currentPath: "login", notifications: [], sidebarOpen: false });
     window.location.hash = "#/login";
   },
 

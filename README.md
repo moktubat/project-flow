@@ -93,6 +93,21 @@ npm test
 
 ---
 
+## Workspaces and Organizations
+
+- A **workspace** has its own projects, tasks, teams, members, invitations, notifications, files, trash and activity log. Nothing is shared between workspaces.
+- An **organization** groups workspaces. Its owners and admins create, rename and delete workspaces and add people to them. Only owners change organization roles, and there is always at least one owner.
+- The role someone has (super admin, developer and so on) counts for one workspace only. The same person can be an admin in one and a junior in another.
+- Change workspace from the top bar, or from the **Workspaces** page on a phone. Each browser tab can show a different one.
+- To bring someone in, create an invitation on the **Members** page. People who already have an account sign in from the same link to join.
+- People who register without an invitation wait for approval in the main workspace.
+- Only owners of the first organization can create more organizations.
+- **Activity log** (admins only) shows work on projects and tasks, and sign-ins, role changes and deletions.
+
+**Upgrading:** the first start creates "My organization" with a "Main workspace" and places all existing records and accounts in it. Super admins become organization owners. Nothing is deleted. Make a database backup first.
+
+**For developers:** `server/tenant.ts` limits every database query to the open workspace. A query made without choosing one fails instead of returning data. Requests name their workspace in the `X-Workspace-Id` header, and the server checks membership every time.
+
 ## Environment Variables Explained
 
 | Variable | Description |

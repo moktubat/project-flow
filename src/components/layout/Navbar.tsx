@@ -7,6 +7,7 @@ import { Avatar } from "../ui/Avatar.js";
 import { IconButton } from "../ui/Button.js";
 import { Menu, menuItem } from "../ui/Menu.js";
 import { SearchDialog } from "./SearchDialog.js";
+import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 
 export function Navbar() {
   const user = useUIStore((s) => s.user);
@@ -38,6 +39,7 @@ export function Navbar() {
       </button>
 
       <div className="ml-auto flex items-center gap-1">
+        <WorkspaceSwitcher />
         <a href="#/notifications" aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"} title="Notifications" className="relative inline-flex size-9 items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-muted hover:text-ink">
           <Bell className="size-4" aria-hidden="true" />
           {unread > 0 && <span aria-hidden="true" className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary ring-2 ring-surface" />}
