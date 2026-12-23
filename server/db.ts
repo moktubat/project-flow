@@ -796,17 +796,19 @@ export const dbStore = {
     }
   },
 
-  /** Answers false, and changes nothing, when the last link was made less than a minute ago. Nobody can flood a mailbox this way. */
+  /** Answers false, and changes nothing, when the last link was made less than a minute ago. Nobody can flood a mailbox this way.
+   *  A link that expires much later than this one was made under an older, longer limit, so it says nothing about the last minute. */
   setResetToken: async (id: string, rawToken: string, expiry: string): Promise<boolean> => {
     const token = hashToken(rawToken);
     const recent = new Date(Date.parse(expiry) - 60_000).toISOString();
+    const latest = new Date(Date.parse(expiry) + 60_000).toISOString();
     if (isMongoConnected) {
-      const res = await MongoUser.updateOne({ _id: id, resetTokenExpiry: { $not: { $gt: recent } } } as any, { resetToken: token, resetTokenExpiry: expiry } as any);
+      const res = await MongoUser.updateOne({ _id: id, resetTokenExpiry: { $not: { $gt: recent, $lte: latest } } } as any, { resetToken: token, resetTokenExpiry: expiry } as any);
       return res.modifiedCount > 0;
     } else {
       const db = readDb();
       const user = db.users.find(u => u.id === id);
-      if (!user || (user as any).resetTokenExpiry > recent) return false;
+      if (!user || ((user as any).resetTokenExpiry > recent && (user as any).resetTokenExpiry <= latest)) return false;
       (user as any).resetToken = token;
       (user as any).resetTokenExpiry = expiry;
       writeDb(db);

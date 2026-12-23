@@ -152,6 +152,13 @@ test("a failed email is logged, is not called a success, and does not block the 
   await ask("cat@example.test"); await new Promise((r) => setTimeout(r, 500)); assert.equal(mailsTo("cat").length, 1, "at most one link a minute");
   assert.ok(!app.log().includes(PASS)); assert.ok(!app.log().includes(linkToken(mailsTo("cat")[0]))); assert.doesNotMatch(app.log().split("\n").filter((l) => l.includes("[EMAIL]")).join("\n"), /@example/);
 });
+test("a link left over from when links lasted an hour does not block a new one", async () => {
+  const had = mailsTo("ben").length;
+  await app.db.collection("users").updateOne({ username: "ben" }, { $set: { resetToken: "0".repeat(64), resetTokenExpiry: new Date(Date.now() + 48 * 60_000).toISOString() } });
+  await ask("ben@example.test"); await until(() => mailsTo("ben").length === had + 1);
+  await ask("ben@example.test"); await until(() => /a link was made less than a minute ago/.test(app.log())); assert.equal(mailsTo("ben").length, had + 1);
+  assert.match(app.log(), /no account has the address that was entered/);
+});
 test("one visitor can only ask a few times", async () => {
   const from = () => fetch(`${app.url}/api/auth/forgot-password`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "10.77.0.1" }, body: JSON.stringify({ email: "nobody@example.test" }) }).then((r) => r.status);
   const got = await Promise.all(Array.from({ length: 14 }, from));

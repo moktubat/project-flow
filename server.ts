@@ -677,10 +677,10 @@ async function buildApp() {
     // The answer and the time it takes are the same whether or not the account exists.
     const sendLink = async () => {
       const user = await dbStore.getAccountByLogin(email);
-      if (!user || user.email.trim().toLowerCase() !== email.trim().toLowerCase()) return;
+      if (!user || user.email.trim().toLowerCase() !== email.trim().toLowerCase()) { console.log("[EMAIL] Password reset: no account has the address that was entered, so nothing was sent."); return; }
       const token = crypto.randomBytes(32).toString("hex");
       const expiry = new Date(Date.now() + RESET_LINK_MINUTES * 60 * 1000).toISOString();
-      if (!(await dbStore.setResetToken(user.id, token, expiry))) return;
+      if (!(await dbStore.setResetToken(user.id, token, expiry))) { console.log("[EMAIL] Password reset: a link was made less than a minute ago, so no other was sent."); return; }
       await audit(req, "password.reset_requested", { targetId: user.id });
       const sent = await sendEmail({ to: user.email.trim(), ...passwordResetEmail({ name: user.name, url: `${APP_URL}/#/reset-password?token=${token}`, minutes: RESET_LINK_MINUTES }) });
       if (sent) console.log("[EMAIL] The mail server accepted a password reset email.");
