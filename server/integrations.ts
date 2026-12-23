@@ -4,8 +4,8 @@
 */
 import { v2 as cloudinary } from "cloudinary";
 import crypto from "crypto";
-import { Resend } from "resend";
 import dotenv from "dotenv";
+import { readMailConfig, sendMessage } from "./mail.js";
 
 dotenv.config();
 
@@ -13,9 +13,6 @@ dotenv.config();
 const missingEnvWarnings: string[] = [];
 if (!process.env.CLOUDINARY_URL && !(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET)) {
   missingEnvWarnings.push("CLOUDINARY_URL or (CLOUDINARY_CLOUD_NAME + CLOUDINARY_API_KEY + CLOUDINARY_API_SECRET)");
-}
-if (!process.env.RESEND_API_KEY) {
-  missingEnvWarnings.push("RESEND_API_KEY");
 }
 
 // ─── Cloudinary ───────────────────────────────────────────────────────────────
@@ -35,12 +32,6 @@ if (process.env.CLOUDINARY_URL) {
     secure: true,
   });
   isCloudinaryConfigured = true;
-}
-
-// ─── Resend ───────────────────────────────────────────────────────────────────
-let resendInstance: Resend | null = null;
-if (process.env.RESEND_API_KEY) {
-  resendInstance = new Resend(process.env.RESEND_API_KEY);
 }
 
 // ─── Allowed MIME types for upload validation ─────────────────────────────────
@@ -191,49 +182,11 @@ export async function deleteFromCloudinary(url: string): Promise<boolean> {
 }
 
 // ─── Email ────────────────────────────────────────────────────────────────────
-const EMAIL_SEND_TIMEOUT_MS = 8000;
-
-export async function sendEmail({
-  to,
-  subject,
-  html,
-}: {
-  to: string;
-  subject: string;
-  html: string;
-}): Promise<{ success: boolean; data?: any; error?: string; simulated?: boolean }> {
-  if (!resendInstance) {
-    return { success: true, simulated: true };
-  }
-  try {
-    const fromAddress =
-      process.env.RESEND_FROM_EMAIL ?? "ProjectFlow <onboarding@resend.dev>";
-
-    const timeout = new Promise<{ timedOut: true }>((resolve) =>
-      setTimeout(() => resolve({ timedOut: true }), EMAIL_SEND_TIMEOUT_MS)
-    );
-
-    const result = await Promise.race([
-      resendInstance.emails.send({ from: fromAddress, to, subject, html }),
-      timeout,
-    ]);
-
-    if ("timedOut" in result) {
-      console.error(`[RESEND] Timed out after ${EMAIL_SEND_TIMEOUT_MS}ms sending "${subject}"`);
-      return { success: false, error: "Email send timed out." };
-    }
-
-    const { data, error } = result;
-    if (error) {
-      console.error(`[RESEND] Rejected "${subject}":`, error.message ?? error);
-      return { success: false, error: error.message ?? String(error) };
-    }
-
-    return { success: true, data };
-  } catch (error: any) {
-    console.error(`[RESEND] Failed to send "${subject}":`, error.message ?? error);
-    return { success: false, error: error.message ?? String(error) };
-  }
+/** Sends one email. A failure is written to the server log, with the reason but without addresses, links or passwords. */
+export async function sendEmail(message: { to: string; subject: string; html: string; text?: string }): Promise<boolean> {
+  const result = await sendMessage(message);
+  if ("reason" in result) console.error(`[EMAIL] "${message.subject}" was not sent. ${result.reason}`);
+  return result.ok;
 }
 
 // ─── Formatted notification email ─────────────────────────────────────────────
@@ -322,6 +275,7 @@ You received this automated alert because you are registered on ProjectFlow.<br/
 </body>
 </html>`;
 
-  const result = await sendEmail({ to: recipientEmail, subject, html });
-  return result.success;
+  // Email is optional for notifications. The server says once, at the start, that it is not set up.
+  if ("problems" in readMailConfig()) return false;
+  return sendEmail({ to: recipientEmail, subject, html });
 }

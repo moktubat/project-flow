@@ -1,16 +1,16 @@
 # ProjectFlow
 
-ProjectFlow is a project management application built with Node.js, MongoDB, Cloudinary, Resend, Google Gemini, and Vercel.
+ProjectFlow is a project management application built with Node.js, MongoDB, Cloudinary, Google Gemini, and Vercel.
 
 ## Prerequisites
 
 Before running the project, make sure you have:
 
-- Node.js (v18 or later recommended)
+- Node.js (v20 or later)
 - npm or yarn
 - MongoDB Atlas database
 - Cloudinary account
-- Resend account
+- Gmail account, for sending email (free)
 - Google Gemini API key
 
 ---
@@ -108,6 +108,18 @@ npm test
 
 **For developers:** `server/tenant.ts` limits every database query to the open workspace. A query made without choosing one fails instead of returning data. Requests name their workspace in the `X-Workspace-Id` header, and the server checks membership every time.
 
+## Email and Password Reset
+
+Email goes through an SMTP account. A free Gmail account is enough: Google allows about 500 messages a day.
+
+1. Turn on [2-Step Verification](https://myaccount.google.com/signinoptions/two-step-verification) for the Google account.
+2. Create an [App Password](https://myaccount.google.com/apppasswords) named ProjectFlow. Google shows 16 letters, once.
+3. Put the address in `SMTP_USER` and `MAIL_FROM`, and the 16 letters in `SMTP_PASS`.
+4. Run `npm run email:test`. It signs in, sends one message and says what went wrong if it fails.
+5. Restart the server. It says at the start whether email works.
+
+Links in emails begin with `APP_URL`. A reset link works once, for 30 minutes, and one account gets at most one link a minute. The page always gives the same answer, so nobody can find out which addresses have an account. The reason for a failed email is in the server log, on the lines that start with `[EMAIL]`.
+
 ## Environment Variables Explained
 
 | Variable | Description |
@@ -121,8 +133,13 @@ npm test
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
-| `RESEND_API_KEY` | API key for sending transactional emails |
-| `RESEND_FROM_EMAIL` | Verified sender email address |
+| `SMTP_HOST` | Mail server, `smtp.gmail.com` for Gmail |
+| `SMTP_PORT` | `465` (SSL) or `587` (STARTTLS) |
+| `SMTP_SECURE` | `true` for port 465, `false` for port 587 |
+| `SMTP_USER` | Full Gmail address |
+| `SMTP_PASS` | Google App Password, not the normal password |
+| `MAIL_FROM` | Sender address, the same Gmail address |
+| `EMAIL_TEST_TO` | Who gets the message of `npm run email:test` (optional) |
 | `GEMINI_API_KEY` | Google Gemini API key |
 | `NODE_ENV` | Application environment (`development` or `production`) |
 
@@ -157,7 +174,7 @@ Make sure all environment variables are configured in your deployment platform b
 - Express.js
 - MongoDB Atlas
 - Cloudinary
-- Resend
+- Nodemailer (SMTP)
 - Google Gemini API
 - Vercel
 

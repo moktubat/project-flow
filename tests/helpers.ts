@@ -17,7 +17,7 @@ const freePort = () => new Promise<number>((done) => {
  * The real server on a throwaway database. No key or address from .env is used.
  * "seed" fills the database before the server starts. "local" runs without MongoDB, with the data file in a temporary folder.
  */
-export async function startApp({ seed, local }: { seed?: (db: mongoose.mongo.Db) => Promise<unknown>; local?: object } = {}) {
+export async function startApp({ seed, local, env = {} }: { seed?: (db: mongoose.mongo.Db) => Promise<unknown>; local?: object; env?: Record<string, string> } = {}) {
   const mongo = await MongoMemoryServer.create({ binary: { version: "7.0.14" } });
   const client = await mongoose.mongo.MongoClient.connect(mongo.getUri());
   const db = client.db("projectflow_test");
@@ -33,7 +33,7 @@ export async function startApp({ seed, local }: { seed?: (db: mongoose.mongo.Db)
       NODE_ENV: "production", PORT: String(port), APP_URL: url, ALLOWED_ORIGINS: url, SETUP_TOKEN: "test-setup-token", TRUST_PROXY: "1",
       MONGODB_URI: local ? "" : mongo.getUri("projectflow_test"), VERCEL: "",
       CLOUDINARY_URL: "", CLOUDINARY_CLOUD_NAME: "", CLOUDINARY_API_KEY: "", CLOUDINARY_API_SECRET: "",
-      RESEND_API_KEY: "", RESEND_FROM_EMAIL: "", GEMINI_API_KEY: "",
+      SMTP_HOST: "", SMTP_PORT: "", SMTP_SECURE: "", SMTP_USER: "", SMTP_PASS: "", MAIL_FROM: "", GEMINI_API_KEY: "", ...env,
     },
   });
   child.stdout!.on("data", (d) => (log += d)); child.stderr!.on("data", (d) => (log += d));
@@ -67,5 +67,5 @@ export async function startApp({ seed, local }: { seed?: (db: mongoose.mongo.Db)
     admin ||= cookie;
     return { id: String(id), cookie };
   }
-  return { url, db, call, person, stop, password: PASSWORD };
+  return { url, db, call, person, stop, password: PASSWORD, log: () => log };
 }

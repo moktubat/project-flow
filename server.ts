@@ -20,10 +20,12 @@ import {
   uploadToCloudinary,
   deleteFromCloudinary,
   deliverFormattedNotification,
+  sendEmail,
   validateUpload,
   generateUploadSignature,
   isCloudinaryConfigured,
 } from "./server/integrations.js";
+import { passwordResetEmail, readMailConfig, verifyMail } from "./server/mail.js";
 import cookieParser from "cookie-parser";
 import { acrossWorkspaces, currentWorkspace, inWorkspace, MAIN_ORGANIZATION, MAIN_WORKSPACE } from "./server/tenant.js";
 import { describeWorkspace, openMemberships, workspaceRoutes } from "./server/workspaces.js";
@@ -41,7 +43,7 @@ for (const key of REQUIRED_ENV_VARS) {
 }
 
 // ─── Global constants ────────
-const APP_URL = process.env.APP_URL!;
+const APP_URL = process.env.APP_URL!.trim().replace(/\/+$/, "");
 
 // ─── Utility helpers ────────
 function genRouteId(prefix: string, bytes = 8): string {
@@ -84,6 +86,26 @@ async function sendMail(
   }
 }
 
+/** Tells the person who runs the server whether email works, instead of leaving it to someone who waits for a reset link. */
+async function reportMailSetup() {
+  const read = readMailConfig();
+  if ("problems" in read) { console.warn(`[EMAIL] Not set up, so password reset links cannot be sent. ${read.problems.join(" ")}`); return; }
+  if (process.env.VERCEL && /\/\/(localhost|127\.0\.0\.1)/.test(APP_URL)) console.error("[EMAIL] APP_URL points to localhost, so the links in emails will not work.");
+  if (process.env.VERCEL) return; // A new sign-in for every cold start would be too many.
+  const result = await verifyMail(read.config);
+  if ("reason" in result) console.error(`[EMAIL] Sending will fail. ${result.reason}`);
+  else console.log("[EMAIL] Signed in to the mail server.");
+}
+
+/** Vercel stops a function once it has answered, unless it is told what is still running. Elsewhere this does nothing. */
+function keepRunning(work: Promise<unknown>): boolean {
+  const context = (globalThis as any)[Symbol.for("@vercel/request-context")]?.get?.();
+  if (!context?.waitUntil) return false;
+  context.waitUntil(work);
+  return true;
+}
+
+const RESET_LINK_MINUTES = 30;
 const BCRYPT_ROUNDS = 12;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const SESSION_COOKIE = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/" } as const;
@@ -650,29 +672,24 @@ async function buildApp() {
   app.post("/api/auth/forgot-password", authLimiter, asyncHandler(async (req, res) => {
     const { email } = req.body;
     if (!email || typeof email !== "string") return res.status(400).json({ error: "Email is required." });
+    if (email.length > 254 || !/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email.trim())) return res.status(400).json({ error: "Enter a valid email address." });
 
     // The answer and the time it takes are the same whether or not the account exists.
     const sendLink = async () => {
-      const user = await dbStore.getAccountByLogin(email.slice(0, 254));
-      if (!user) return;
+      const user = await dbStore.getAccountByLogin(email);
+      if (!user || user.email.trim().toLowerCase() !== email.trim().toLowerCase()) return;
       const token = crypto.randomBytes(32).toString("hex");
-      const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString(); // 1 hour
-      await dbStore.setResetToken(user.id, token, expiry);
+      const expiry = new Date(Date.now() + RESET_LINK_MINUTES * 60 * 1000).toISOString();
+      if (!(await dbStore.setResetToken(user.id, token, expiry))) return;
       await audit(req, "password.reset_requested", { targetId: user.id });
-      await sendMail(
-        user,
-        "Password Reset Request",
-        "Reset Your Password",
-        "We received a request to reset your password. Click the button below to choose a new password. This link will expire in 1 hour.",
-        undefined,
-        "Reset Password",
-        `${APP_URL}/#/reset-password?token=${token}`
-      );
+      const sent = await sendEmail({ to: user.email.trim(), ...passwordResetEmail({ name: user.name, url: `${APP_URL}/#/reset-password?token=${token}`, minutes: RESET_LINK_MINUTES }) });
+      if (sent) console.log("[EMAIL] The mail server accepted a password reset email.");
+      else await dbStore.dropResetToken(user.id, token);
     };
-    await Promise.all([
-      sendLink().catch((e) => console.error("[AUTH] Password reset failed:", e?.message ?? e)),
-      new Promise((resolve) => setTimeout(resolve, 1500)),
-    ]);
+    // The answer does not wait for the mail server, because that would show which accounts exist.
+    const work = sendLink().catch((e) => console.error("[AUTH] Password reset failed:", e?.message ?? e));
+    const pause = new Promise((resolve) => setTimeout(resolve, 1500));
+    await (process.env.VERCEL && !keepRunning(work) ? Promise.all([work, pause]) : pause);
 
     res.json({ success: true, message: "If an account with that email exists, a reset link has been sent." });
   }));
@@ -2118,6 +2135,7 @@ let cachedAppPromise: Promise<express.Express> | null = null;
 export async function getApp(): Promise<express.Express> {
   if (!cachedAppPromise) {
     cachedAppPromise = buildApp().then(({ app }) => app);
+    reportMailSetup().catch(() => console.error("[EMAIL] The settings could not be checked."));
   }
   return cachedAppPromise;
 }
@@ -2128,6 +2146,7 @@ if (!process.env.VERCEL) {
     .then(({ app, PORT }) => {
       app.listen(PORT, "0.0.0.0", () => {
         console.log(`ProjectFlow full-stack server running on http://localhost:${PORT}`);
+        reportMailSetup().catch(() => console.error("[EMAIL] The settings could not be checked."));
 
         setTimeout(() => {
           runTrashAutoCleanup().catch(e => console.error("Initial cleanup pass failed:", e));

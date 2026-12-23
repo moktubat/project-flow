@@ -28,7 +28,7 @@ async function start(extra: Record<string, string> = {}) {
       NODE_ENV: "production", PORT: String(port), APP_URL: url, ALLOWED_ORIGINS: url, SETUP_TOKEN: "test-setup-token", TRUST_PROXY: "1",
       MONGODB_URI: mongo.getUri("projectflow_test"), VERCEL: "",
       CLOUDINARY_URL: "", CLOUDINARY_CLOUD_NAME: "", CLOUDINARY_API_KEY: "", CLOUDINARY_API_SECRET: "",
-      RESEND_API_KEY: "", RESEND_FROM_EMAIL: "", GEMINI_API_KEY: "", ...extra,
+      SMTP_HOST: "", SMTP_PORT: "", SMTP_SECURE: "", SMTP_USER: "", SMTP_PASS: "", MAIL_FROM: "", GEMINI_API_KEY: "", ...extra,
     },
   });
   child.stdout!.on("data", (d) => (log += d)); child.stderr!.on("data", (d) => (log += d));
@@ -197,7 +197,7 @@ test("a reset token cannot be replaced by a database instruction", async () => {
 });
 test("a reset token works once, ends all sessions, and is stored only as a hash", async () => {
   const p = await person("forgetful", "JUNIOR");
-  await call("POST", "/api/auth/forgot-password", { email: "forgetful@example.test" });
+  await giveResetToken(p, 60_000);
   const saved: any = await db.collection("users").findOne({ username: "forgetful" });
   assert.match(saved.resetToken, /^[a-f0-9]{64}$/);
   assert.ok(Date.parse(saved.resetTokenExpiry) <= Date.now() + 3_600_000);

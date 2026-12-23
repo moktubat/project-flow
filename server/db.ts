@@ -796,19 +796,36 @@ export const dbStore = {
     }
   },
 
-  setResetToken: async (id: string, rawToken: string, expiry: string): Promise<void> => {
+  /** Answers false, and changes nothing, when the last link was made less than a minute ago. Nobody can flood a mailbox this way. */
+  setResetToken: async (id: string, rawToken: string, expiry: string): Promise<boolean> => {
     const token = hashToken(rawToken);
+    const recent = new Date(Date.parse(expiry) - 60_000).toISOString();
     if (isMongoConnected) {
-      await MongoUser.updateOne({ _id: id } as any, { resetToken: token, resetTokenExpiry: expiry } as any);
+      const res = await MongoUser.updateOne({ _id: id, resetTokenExpiry: { $not: { $gt: recent } } } as any, { resetToken: token, resetTokenExpiry: expiry } as any);
+      return res.modifiedCount > 0;
     } else {
       const db = readDb();
       const user = db.users.find(u => u.id === id);
-      if (user) {
-        (user as any).resetToken = token;
-        (user as any).resetTokenExpiry = expiry;
-        writeDb(db);
-      }
+      if (!user || (user as any).resetTokenExpiry > recent) return false;
+      (user as any).resetToken = token;
+      (user as any).resetTokenExpiry = expiry;
+      writeDb(db);
+      return true;
     }
+  },
+  /** For a link that could not be sent, so that the person can ask for another one at once. */
+  dropResetToken: async (id: string, rawToken: string): Promise<void> => {
+    const token = hashToken(rawToken);
+    if (isMongoConnected) {
+      await MongoUser.updateOne({ _id: id, resetToken: token } as any, { $unset: { resetToken: "", resetTokenExpiry: "" } } as any);
+      return;
+    }
+    const db = readDb();
+    const user = db.users.find((u: any) => u.id === id && u.resetToken === token) as any;
+    if (!user) return;
+    delete user.resetToken;
+    delete user.resetTokenExpiry;
+    writeDb(db);
   },
   /** Sets the new password and uses up the token in one step, so a token can never work twice. */
   consumeResetToken: async (rawToken: string, passwordHash: string): Promise<Account | null> => {
