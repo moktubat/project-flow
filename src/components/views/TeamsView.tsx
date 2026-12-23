@@ -1,132 +1,349 @@
-import React, { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2, UserMinus, Users } from "lucide-react";
-import { usePeople, People } from "../../hooks/usePeople.js";
-import { usePageTitle } from "../../hooks/usePageTitle.js";
-import { apiSend } from "../../lib/api.js";
-import { isManager } from "../../lib/permissions.js";
-import { askToConfirm, notify, notifyError } from "../../store/feedback-store.js";
+import React, { useState, useEffect } from "react";
 import { useUIStore } from "../../store/ui-store.js";
-import { Team } from "../../types/index.js";
-import { Alert } from "../ui/Alert.js";
-import { Avatar, AvatarGroup } from "../ui/Avatar.js";
-import { Button, IconButton } from "../ui/Button.js";
-import { Card, PageHeader } from "../ui/Card.js";
-import { EmptyState } from "../ui/EmptyState.js";
-import { Field, Textarea } from "../ui/Field.js";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
+import { Button } from "../ui/Button.js";
 import { Input } from "../ui/Input.js";
+import { SlidePanel } from "../ui/SlidePanel.js";
+import { Team, User, Role } from "../../types/index.js";
+import { Users, Plus, Trash2, UsersRound, Pencil } from "lucide-react";
+import { apiFetch } from "@/src/lib/api.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
+import { EmptyState } from "../ui/EmptyState.js";
 import { Select } from "../ui/Select.js";
-import { FormActions, SlidePanel } from "../ui/SlidePanel.js";
-import { Skeleton } from "../ui/Spinner.js";
 
 export function TeamsView() {
   usePageTitle("Teams", "Manage your workspace teams and assign members to squads in ProjectFlow.");
-  const people = usePeople();
-  const { users, teams, isLoading, error, refresh } = people;
-  const canManage = isManager(useUIStore((s) => s.user));
-  /** "new", or the id of the team being edited. */
-  const [open, setOpen] = useState<string | null>(null);
-  const editing = teams.find((t) => t.id === open);
-  const close = () => setOpen(null);
 
-  const disband = async (team: Team) => {
-    if (!(await askToConfirm({ title: "Disband this team?", body: `The people in "${team.name}" keep their accounts but will have no team.`, action: "Disband team" }))) return;
-    try { await apiSend(`/api/teams/${team.id}`, "DELETE"); await refresh(); notify("Team disbanded."); } catch (e) { notifyError(e); }
+  const user = useUIStore((s) => s.user);
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Create panel
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  const [leadId, setLeadId] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Edit panel
+  const [editingTeam, setEditingTeam] = useState<Team | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editLeadId, setEditLeadId] = useState("");
+  const [editErr, setEditErr] = useState<string | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const [addMemberId, setAddMemberId] = useState("");
+  const [memberBusy, setMemberBusy] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    const [tR, uR] = await Promise.all([
+      apiFetch("/api/teams"),
+      apiFetch("/api/users"),
+    ]);
+    if (tR.ok) setTeams(await tR.json());
+    if (uR.ok) {
+      const uJ = await uR.json();
+      setUsers(uJ.data ?? uJ);
+    }
+    setLoading(false);
   };
 
+  useEffect(() => { load(); }, []);
+
+  const resetForm = () => { setName(""); setDesc(""); setLeadId(""); setErr(null); };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !leadId) { setErr("Name and team lead are required."); return; }
+    setBusy(true); setErr(null);
+    try {
+      const res = await apiFetch("/api/teams", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, description: desc, leadId }),
+      });
+      if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
+      resetForm();
+      setIsPanelOpen(false);
+      load();
+    } catch (e: any) { setErr(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm("Disband this team? Members will become unassigned.")) return;
+    const res = await apiFetch(`/api/teams/${id}`, { method: "DELETE" });
+    if (res.ok) load(); else { const d = await res.json(); alert(d.error); }
+  };
+
+  const canManage = user && [Role.SUPER_ADMIN, Role.ADMIN, Role.PROJECT_MANAGER].includes(user.role);
+  const getLeadName = (id: string) => users.find((u) => u.id === id)?.name ?? id;
+
+  // ── Edit panel logic ──
+  const openEdit = (team: Team) => {
+    setEditingTeam(team);
+    setEditName(team.name);
+    setEditDesc(team.description || "");
+    setEditLeadId(team.leadId);
+    setEditErr(null);
+    setAddMemberId("");
+  };
+
+  const closeEdit = () => {
+    setEditingTeam(null);
+    setEditErr(null);
+  };
+
+  const handleUpdateTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTeam) return;
+    if (!editName.trim() || !editLeadId) { setEditErr("Name and team lead are required."); return; }
+    setEditBusy(true); setEditErr(null);
+    try {
+      const res = await apiFetch(`/api/teams/${editingTeam.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: editName.trim(), description: editDesc, leadId: editLeadId }),
+      });
+      if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
+      const updated = await res.json();
+      setEditingTeam(updated);
+      load();
+    } catch (e: any) { setEditErr(e.message); }
+    finally { setEditBusy(false); }
+  };
+
+  const refreshUsers = async () => {
+    const refreshed = await apiFetch("/api/users");
+    if (refreshed.ok) {
+      const uJ = await refreshed.json();
+      setUsers(uJ.data ?? uJ);
+    }
+  };
+
+  const addMember = async (uid: string) => {
+    if (!editingTeam || !uid) return;
+    setMemberBusy(uid);
+    try {
+      const res = await apiFetch(`/api/users/${uid}/details`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teamId: editingTeam.id }),
+      });
+      if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
+      await refreshUsers();
+      setAddMemberId("");
+      load();
+    } catch (e: any) { setEditErr(e.message); }
+    finally { setMemberBusy(null); }
+  };
+
+  const removeMember = async (uid: string) => {
+    if (!editingTeam) return;
+    if (!confirm("Remove this member from the team?")) return;
+    setMemberBusy(uid);
+    try {
+      const res = await apiFetch(`/api/users/${uid}/details`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teamId: "none" }),
+      });
+      if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
+      await refreshUsers();
+      load();
+    } catch (e: any) { setEditErr(e.message); }
+    finally { setMemberBusy(null); }
+  };
+
+  const teamMembers = editingTeam ? users.filter((u) => u.teamId === editingTeam.id) : [];
+  const nonMembers = editingTeam ? users.filter((u) => u.status === "APPROVED" && u.teamId !== editingTeam.id) : [];
+
   return (
-    <div className="space-y-6">
-      <PageHeader title="Teams" note="Groups of people you can assign work to together">
-        {canManage && <Button onClick={() => setOpen("new")}><Plus className="size-4" aria-hidden="true" />New team</Button>}
-      </PageHeader>
-      {isLoading ? (
-        <div role="status" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"><span className="sr-only">Loading teams</span>{[1, 2, 3].map((n) => <Skeleton key={n} className="h-48 rounded-card" />)}</div>
-      ) : error ? <Alert message={error} /> : teams.length === 0 ? (
-        <Card><EmptyState icon={Users} title="No teams yet" subtitle={canManage ? "Create a team to assign work to several people at once." : "Teams appear here once a manager creates them."} /></Card>
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-[#E8E8E8] rounded-xl px-4 py-3.5">
+        <div>
+          <h2 className="text-base font-semibold text-[#111111]">Teams</h2>
+          <p className="text-sm text-slate-500 mt-0.5">Organize members into teams</p>
+        </div>
+        {canManage && (
+          <Button onClick={() => setIsPanelOpen(true)} variant="primary" size="sm">
+            <Plus className="w-3.5 h-3.5" /> New team
+          </Button>
+        )}
+      </div>
+
+      {loading ? (
+        <Spinner size="md" className="py-20" />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {teams.map((t) => {
-            const members = users.filter((u) => u.teamId === t.id);
-            return (
-              <Card key={t.id} icon={Users} title={t.name} note={canManage && <span className="-mr-2 flex"><IconButton icon={Pencil} label={`Edit ${t.name}`} onClick={() => setOpen(t.id)} /><IconButton icon={Trash2} label={`Disband ${t.name}`} danger onClick={() => disband(t)} /></span>}>
-                <p className="mb-4 line-clamp-3 min-h-10 text-muted">{t.description || "No description"}</p>
-                <div className="flex items-end justify-between gap-3">
-                  <div className="min-w-0"><p className="text-xs font-medium text-muted">Lead</p><p className="truncate font-medium">{users.find((u) => u.id === t.leadId)?.name ?? "No lead"}</p></div>
-                  <div><p className="mb-1 text-right text-xs font-medium text-muted">{members.length} {members.length === 1 ? "member" : "members"}</p><AvatarGroup people={members} empty="" /></div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {teams.map((t) => (
+            <div key={t.id} className="bg-white border border-[#E8E8E8] rounded-xl p-4">
+              <div className="flex items-start justify-between mb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-primary-light rounded-lg">
+                    <Users className="w-3.5 h-3.5 text-[#0038BC]" />
+                  </div>
+                  <h3 className="text-sm font-medium text-[#111111]">{t.name}</h3>
                 </div>
-              </Card>
-            );
-          })}
+                {canManage && (
+                  <div className="flex items-center gap-1">
+                    <button onClick={() => openEdit(t)} className="p-1.5 text-[#A0A0A0] hover:text-[#0038BC] hover:bg-primary-light rounded-lg transition-colors">
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button onClick={() => handleDelete(t.id)} className="p-1.5 text-[#A0A0A0] hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+              <p className="text-sm text-slate-500 mb-4 line-clamp-2 min-h-10">{t.description || "No description."}</p>
+              <div className="flex items-center justify-between pt-3 border-t border-[#E8E8E8]">
+                <div>
+                  <p className="text-xs text-[#A0A0A0]">Lead</p>
+                  <p className="text-sm text-[#111111]">{getLeadName(t.leadId)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-[#A0A0A0]">Members</p>
+                  <p className="text-sm font-medium text-[#0038BC]">{t.membersCount}</p>
+                </div>
+              </div>
+            </div>
+          ))}
+          {teams.length === 0 && (
+            <EmptyState
+              icon={UsersRound}
+              title="No teams yet"
+              subtitle="Create a team to organize your members."
+              className="col-span-full py-16 border-2 border-dashed border-[#E8E8E8] rounded-xl"
+            />
+          )}
         </div>
       )}
 
-      <SlidePanel isOpen={open === "new"} onClose={close} title="New team" size="md">
-        {open === "new" && <TeamForm people={people} onDone={close} onCancel={close} />}
+      {/* New team slide panel */}
+      <SlidePanel
+        isOpen={isPanelOpen}
+        onClose={() => { setIsPanelOpen(false); resetForm(); }}
+        title="New team"
+        description="Create a team and assign a lead."
+        size="sm"
+      >
+        <form onSubmit={handleCreate} className="space-y-4">
+          <Alert type="error" message={err} />
+          <Input label="Team name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Frontend team" required />
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Description</label>
+            <textarea rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="What does this team work on?"
+              className="w-full px-3 py-2 bg-white border border-[#D0D0D0] rounded-lg text-sm placeholder:text-[#A0A0A0] focus:outline-none focus:ring-2 focus:ring-[#0038BC]/10 focus:border-[#0038BC] resize-none" />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Team lead *</label>
+            <Select value={leadId} onChange={(e) => setLeadId(e.target.value)} required>
+              <option value="">Select a lead…</option>
+              {users.filter((u) => u.status === "APPROVED").map((u) => (
+                <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#E8E8E8]">
+            <Button type="button" variant="outline" onClick={() => { setIsPanelOpen(false); resetForm(); }}>Cancel</Button>
+            <Button type="submit" variant="primary" isLoading={busy}>Create team</Button>
+          </div>
+        </form>
       </SlidePanel>
-      <SlidePanel isOpen={!!editing} onClose={close} title="Edit team" description={editing?.name} size="lg">
-        {editing && <div className="space-y-8"><TeamForm key={editing.id} team={editing} people={people} onDone={() => {}} onCancel={close} /><TeamMembers team={editing} people={people} /></div>}
+
+      {/* Edit team slide panel */}
+      <SlidePanel
+        isOpen={!!editingTeam}
+        onClose={closeEdit}
+        title="Edit team"
+        description={editingTeam ? `Manage details and members for ${editingTeam.name}` : undefined}
+        size="lg"
+      >
+        {editingTeam && (
+          <div className="space-y-5">
+            <Alert type="error" message={editErr} />
+
+            <form onSubmit={handleUpdateTeam} className="space-y-4">
+              <Input label="Team name" value={editName} onChange={(e) => setEditName(e.target.value)} required />
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Description</label>
+                <textarea rows={3} value={editDesc} onChange={(e) => setEditDesc(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-[#D0D0D0] rounded-lg text-sm placeholder:text-[#A0A0A0] focus:outline-none focus:ring-2 focus:ring-[#0038BC]/10 focus:border-[#0038BC] resize-none" />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Team lead *</label>
+                <Select value={editLeadId} onChange={(e) => setEditLeadId(e.target.value)} required>
+                  <option value="">Select a lead…</option>
+                  {users.filter((u) => u.status === "APPROVED").map((u) => (
+                    <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>
+                  ))}
+                </Select>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button type="submit" variant="primary" isLoading={editBusy}>Save changes</Button>
+              </div>
+            </form>
+
+            <div className="pt-4 border-t border-[#E8E8E8]">
+              <p className="text-sm font-medium text-[#111111] mb-2">Members ({teamMembers.length})</p>
+              <div className="space-y-2 max-h-56 overflow-y-auto">
+                {teamMembers.map((u) => (
+                  <div key={u.id} className="flex items-center justify-between p-2.5 bg-[#F7F8FA] border border-[#E8E8E8] rounded-lg">
+                    <div className="min-w-0">
+                      <p className="text-sm text-[#111111] font-medium truncate">
+                        {u.name}
+                        {u.id === editingTeam.leadId && <span className="ml-1.5 text-xs text-[#0038BC] font-normal">(Lead)</span>}
+                      </p>
+                      <p className="text-xs text-slate-500">@{u.username}</p>
+                    </div>
+                    <button
+                      onClick={() => removeMember(u.id)}
+                      disabled={memberBusy === u.id}
+                      className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      {memberBusy === u.id
+                        ? <div className="w-3.5 h-3.5 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+                        : <Trash2 className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                ))}
+                {teamMembers.length === 0 && (
+                  <p className="text-sm text-[#A0A0A0] text-center py-3">No members in this team yet.</p>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-sm font-medium text-[#111111] mb-2">Add member</p>
+              <div className="flex gap-2">
+                <Select value={addMemberId} onChange={(e) => setAddMemberId(e.target.value)} className="flex-1">                  <option value="">Select a user…</option>
+                  {nonMembers.map((u) => (
+                    <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>
+                  ))}
+                </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!addMemberId || memberBusy === addMemberId}
+                  isLoading={memberBusy === addMemberId}
+                  onClick={() => addMember(addMemberId)}
+                >
+                  Add
+                </Button>
+              </div>
+              {nonMembers.length === 0 && (
+                <p className="text-xs text-[#A0A0A0] mt-2">All approved users are already in this team.</p>
+              )}
+            </div>
+          </div>
+        )}
       </SlidePanel>
     </div>
-  );
-}
-
-function TeamForm({ team, people, onDone, onCancel }: { team?: Team; people: People; onDone: () => void; onCancel: () => void }) {
-  const [name, setName] = useState(team?.name ?? "");
-  const [description, setDescription] = useState(team?.description ?? "");
-  const [leadId, setLeadId] = useState(team?.leadId ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !leadId) { setError("Give the team a name and a lead."); return; }
-    setBusy(true); setError(null);
-    try {
-      await apiSend(team ? `/api/teams/${team.id}` : "/api/teams", team ? "PUT" : "POST", { name: name.trim(), description, leadId });
-      await people.refresh();
-      notify(team ? "Team updated." : "Team created.");
-      onDone();
-    } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
-  };
-
-  return (
-    <form onSubmit={submit} noValidate className="space-y-4">
-      <Alert message={error} />
-      <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Frontend" required />
-      <Field label="Description" optional><Textarea value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
-      <Field label="Lead"><Select value={leadId} onChange={(e) => setLeadId(e.target.value)}><option value="">Choose a person</option>{people.active.map((u) => <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>)}</Select></Field>
-      <FormActions><Button type="button" variant="outline" onClick={onCancel}>{team ? "Close" : "Cancel"}</Button><Button type="submit" isLoading={busy}>{team ? "Save changes" : "Create team"}</Button></FormActions>
-    </form>
-  );
-}
-
-function TeamMembers({ team, people }: { team: Team; people: People }) {
-  const queryClient = useQueryClient();
-  const [adding, setAdding] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const members = people.users.filter((u) => u.teamId === team.id);
-  const others = people.active.filter((u) => u.teamId !== team.id);
-  const move = async (userId: string, teamId: string) => {
-    setBusy(userId);
-    try { await apiSend(`/api/users/${userId}/details`, "PUT", { teamId }); await Promise.all([people.refresh(), queryClient.invalidateQueries({ queryKey: ["members"] })]); setAdding(""); } catch (e) { notifyError(e); } finally { setBusy(null); }
-  };
-  return (
-    <section>
-      <h3 className="mb-2 text-base font-semibold">Members <span className="text-xs font-medium text-muted">{members.length}</span></h3>
-      <ul className="space-y-2">
-        {members.map((u) => (
-          <li key={u.id} className="flex items-center gap-3 rounded-tile bg-surface-muted p-3">
-            <Avatar name={u.name} size="md" />
-            <div className="min-w-0 flex-1"><p aria-hidden="true" className="truncate font-medium">{u.name}</p><p className="truncate text-xs text-muted">@{u.username}{u.id === team.leadId && " · Lead"}</p></div>
-            <IconButton icon={UserMinus} label={`Remove ${u.name} from the team`} danger isLoading={busy === u.id} onClick={() => move(u.id, "none")} />
-          </li>
-        ))}
-        {members.length === 0 && <li className="text-xs text-muted">No members yet.</li>}
-      </ul>
-      <div className="mt-4 flex items-end gap-2">
-        <Field label="Add a person" hint={others.some((u) => u.teamId) ? "Someone from another team moves to this one." : undefined}><Select value={adding} onChange={(e) => setAdding(e.target.value)}><option value="">Choose a person</option>{others.map((u) => <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>)}</Select></Field>
-        <Button variant="secondary" size="lg" className={others.some((u) => u.teamId) ? "mb-5" : undefined} disabled={!adding} isLoading={!!adding && busy === adding} onClick={() => move(adding, team.id)}>Add</Button>
-      </div>
-    </section>
   );
 }

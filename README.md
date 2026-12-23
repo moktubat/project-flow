@@ -34,22 +34,60 @@ npm install
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` and fill in your own values. The file explains each one.
+Create a `.env` file in the project root and add the following variables.
 
-```bash
-cp .env.example .env
+```env
+# ──────────────────────────────────────────────────────────────
+# Server
+# ──────────────────────────────────────────────────────────────
+
+PORT=3000
+
+# Public URL of the deployed application
+APP_URL=https://project-flow-alpha.vercel.app
+
+# Allowed CORS origins
+ALLOWED_ORIGINS=https://project-flow-alpha.vercel.app,http://localhost:3000
+
+# One-time setup token
+SETUP_TOKEN=REMOVED
+
+# ──────────────────────────────────────────────────────────────
+# MongoDB
+# ──────────────────────────────────────────────────────────────
+
+MONGODB_URI=REMOVED
+
+# ──────────────────────────────────────────────────────────────
+# Cloudinary
+# ──────────────────────────────────────────────────────────────
+
+CLOUDINARY_URL=REMOVED
+CLOUDINARY_CLOUD_NAME=REMOVED
+CLOUDINARY_API_KEY=REMOVED
+CLOUDINARY_API_SECRET=REMOVED
+
+# ──────────────────────────────────────────────────────────────
+# Resend
+# ──────────────────────────────────────────────────────────────
+
+RESEND_API_KEY=REMOVED
+
+# Verified sender email
+RESEND_FROM_EMAIL=REMOVED
+
+# ──────────────────────────────────────────────────────────────
+# Google Gemini
+# ──────────────────────────────────────────────────────────────
+
+GEMINI_API_KEY=REMOVED
+
+# ──────────────────────────────────────────────────────────────
+# Environment
+# ──────────────────────────────────────────────────────────────
+
+NODE_ENV=development
 ```
-
-### Creating the first Super Admin
-
-Nobody can sign up as Super Admin. While the workspace has no users at all, one can be created with the `SETUP_TOKEN` from your `.env`:
-
-```bash
-curl -X POST http://localhost:3000/api/auth/register -H "Content-Type: application/json" \
-  -d '{"name":"Your Name","username":"yourname","email":"you@example.com","password":"a long password","setupToken":"your SETUP_TOKEN"}'
-```
-
-Remove `SETUP_TOKEN` afterwards. Only a Super Admin can make someone else a Super Admin.
 
 > **Important:** Never commit your `.env` file or API keys to GitHub.
 
@@ -74,22 +112,6 @@ Start the production server:
 ```bash
 npm start
 ```
-
----
-
-Run the tests. They use a temporary database, never the one in your `.env`:
-
-```bash
-npm test
-```
-
----
-
-## Project Stages, Health and Finish Dates
-
-- **Stages:** a project is in Planning, Active, On hold or Completed. Anyone who can manage the project can change its stage.
-- **Health:** worked out from the project's dates and tasks, and always shown with its reason on the project page. *Overdue* means the end date has passed. *At risk* means a task is overdue, or the share of finished tasks is more than 25 points behind the share of time that has passed.
-- **Finish dates:** the server records every status change of a task, with the time and the person. The burndown chart uses these records. Tasks finished before this was added have no finish date, so the chart leaves them out and says so.
 
 ---
 

@@ -4,8 +4,7 @@ import crypto from "crypto";
 import mongoose from "mongoose";
 import dotenv from "dotenv";
 import os from "os";
-import { hashToken } from "./security.js";
-import { User, Project, Task, StatusChange, Team, Comment, Notification, Role, UserStatus, Activity, Invitation } from "../src/types/index.js";
+import { User, Project, Task, Team, Comment, Notification, Role, UserStatus, Activity, Invitation } from "../src/types/index.js";
 
 dotenv.config();
 
@@ -19,7 +18,6 @@ function genId(prefix: string): string {
 }
 
 interface SessionRecord {
-  /** SHA-256 of the cookie value. */
   token: string;
   userId: string;
   expiresAt: string;
@@ -37,10 +35,7 @@ interface DatabaseSchema {
   invitations: Invitation[];
   sessions: SessionRecord[];
   workspaceRecentAssignees: string[];
-  auditLogs?: AuditRecord[];
 }
-
-export interface AuditRecord { at: string; action: string; actorId?: string; targetId?: string; ip?: string; detail?: string }
 
 const initialDb: DatabaseSchema = {
   users: [],
@@ -136,8 +131,7 @@ mongoose.connection.on("error", (err: any) => {
 async function connectMongo(): Promise<void> {
   try {
     await mongoose.connect(MONGODB_URI as string, {
-      // Requests wait for this while the database is down, so it is kept short.
-      serverSelectionTimeoutMS: 10000,
+      serverSelectionTimeoutMS: 30000,
       socketTimeoutMS: 40000,
       maxPoolSize: 10,
     });
@@ -148,7 +142,8 @@ async function connectMongo(): Promise<void> {
     lastMongoAttemptFailedAt = Date.now();
     console.error("[MONGO CONNECTION ERROR] Failed to connect to MongoDB:", err.message);
     if (!process.env.VERCEL) {
-      console.error("[DATABASES] MongoDB is configured but unreachable. Requests are refused until it is back; the local file is not used in its place.");
+      console.log("[DATABASES] Temporarily using server/store.json local storage fallback engine.");
+      startJsonFallbackGcOnce();
     } else {
       console.error("[DATABASES] Running on Vercel with MongoDB unreachable — refusing ephemeral JSON fallback to avoid session loss. Requests will retry Mongo.");
     }
@@ -204,8 +199,6 @@ const ProjectSchema = new mongoose.Schema({
   name: { type: String, required: true },
   richTextDescription: { type: String, default: "" },
   priority: { type: String, required: true },
-  stage: { type: String },
-  completedAt: { type: String },
   startDate: { type: String },
   endDate: { type: String },
   coverImageUrl: { type: String },
@@ -254,9 +247,6 @@ const TaskSchema = new mongoose.Schema({
     teamId: String,
     note: String,
   }],
-  createdAt: { type: String },
-  completedAt: { type: String },
-  statusHistory: [{ _id: false, status: String, at: String, userId: String }],
   deleted: { type: Boolean, default: false },
   deletedAt: { type: String },
 }, { versionKey: false, _id: false });
@@ -323,22 +313,6 @@ const WorkspaceMetaSchema = new mongoose.Schema({
   recentAssignees: { type: [String], default: [] },
 }, { versionKey: false, _id: false });
 
-// Security events, kept for 180 days.
-const AuditSchema = new mongoose.Schema({
-  at: { type: Date, required: true, expires: 180 * 24 * 60 * 60 },
-  action: { type: String, required: true },
-  actorId: String, targetId: String, ip: String, detail: String,
-}, { versionKey: false });
-// Failed sign-ins. Stored in the database because serverless instances do not share memory.
-const LoginFailureSchema = new mongoose.Schema({
-  _id: { type: String, required: true },
-  count: { type: Number, default: 0 },
-  expiresAt: { type: Date, required: true, expires: 0 },
-}, { versionKey: false, _id: false });
-const MongoAudit = mongoose.models.AuditLog || mongoose.model("AuditLog", AuditSchema);
-const MongoLoginFailure = mongoose.models.LoginFailure || mongoose.model("LoginFailure", LoginFailureSchema);
-const localLoginFailures = new Map<string, { count: number; expiresAt: number }>();
-
 const MongoWorkspaceMeta = mongoose.models.WorkspaceMeta || mongoose.model("WorkspaceMeta", WorkspaceMetaSchema);
 
 const MongoUser = mongoose.models.User || mongoose.model("User", UserSchema);
@@ -383,57 +357,7 @@ function normalizeTasks(tasks: any[]): any[] {
 }
 
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 export const dbStore = {
-  /** False while a configured MongoDB is down. Nothing may be read or written then. */
-  isAvailable: (): boolean => !MONGODB_URI || isMongoConnected,
-
-  // --- SECURITY LOG ---
-  audit: async (entry: Omit<AuditRecord, "at">): Promise<void> => {
-    const at = new Date();
-    try {
-      if (isMongoConnected) await MongoAudit.create({ ...entry, at } as any);
-      else {
-        const db = readDb();
-        db.auditLogs = [...(db.auditLogs ?? []), { ...entry, at: at.toISOString() }].slice(-1000);
-        writeDb(db);
-      }
-    } catch (err: any) {
-      console.error("[AUDIT] Could not record", entry.action, err?.message ?? err);
-    }
-  },
-  getAuditLogs: async (limit: number): Promise<AuditRecord[]> => {
-    if (isMongoConnected) return await MongoAudit.find({} as any, { _id: 0 } as any).sort({ at: -1 }).limit(limit).lean() as any;
-    return [...(readDb().auditLogs ?? [])].reverse().slice(0, limit);
-  },
-
-  countLoginFailures: async (key: string): Promise<number> => {
-    if (isMongoConnected) {
-      const doc = await MongoLoginFailure.findOne({ _id: key, expiresAt: { $gt: new Date() } } as any);
-      return doc?.count ?? 0;
-    }
-    const f = localLoginFailures.get(key);
-    return f && f.expiresAt > Date.now() ? f.count : 0;
-  },
-  addLoginFailure: async (key: string, windowMs: number): Promise<void> => {
-    const now = Date.now();
-    if (isMongoConnected) {
-      // MongoDB removes expired rows about once a minute, so an old count is cleared here first.
-      await MongoLoginFailure.deleteOne({ _id: key, expiresAt: { $lte: new Date(now) } } as any);
-      await MongoLoginFailure.updateOne({ _id: key } as any, { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(now + windowMs) } } as any, { upsert: true });
-      return;
-    }
-    if (localLoginFailures.size > 10_000) for (const [k, v] of localLoginFailures) if (v.expiresAt <= now) localLoginFailures.delete(k);
-    const f = localLoginFailures.get(key);
-    if (f && f.expiresAt > now) f.count++;
-    else localLoginFailures.set(key, { count: 1, expiresAt: now + windowMs });
-  },
-  clearLoginFailures: async (key: string): Promise<void> => {
-    if (isMongoConnected) await MongoLoginFailure.deleteOne({ _id: key } as any);
-    else localLoginFailures.delete(key);
-  },
-
   // --- USERS ---
   getUsers: async (): Promise<User[]> => {
     if (isMongoConnected) {
@@ -444,7 +368,6 @@ export const dbStore = {
   },
 
   getUserById: async (id: string): Promise<User | null> => {
-    if (typeof id !== "string") return null;
     if (isMongoConnected) {
       const doc = await MongoUser.findOne({ _id: id } as any);
       return mapMongoDoc<User>(doc);
@@ -454,15 +377,12 @@ export const dbStore = {
   },
 
   getUserByUsernameOrEmail: async (login: string): Promise<User | null> => {
-    if (typeof login !== "string") return null;
-    const l = login.trim().toLowerCase();
-    // Older sign-ups could be saved with spaces around the name.
-    const exact = new RegExp(`^\\s*${escapeRegex(l)}\\s*$`, "i");
+    const l = login.toLowerCase();
     if (isMongoConnected) {
       const doc = await MongoUser.findOne({
         $or: [
-          { username: { $regex: exact } },
-          { email: { $regex: exact } },
+          { username: { $regex: new RegExp(`^${l}$`, "i") } },
+          { email: { $regex: new RegExp(`^${l}$`, "i") } },
         ],
       } as any);
       return mapMongoDoc<User>(doc);
@@ -499,7 +419,7 @@ export const dbStore = {
 
   updateUserStatus: async (id: string, status: UserStatus): Promise<User | null> => {
     if (isMongoConnected) {
-      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { status } as any, { returnDocument: "after" } as any);
+      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { status } as any, { new: true } as any);
       return mapMongoDoc<User>(updated);
     } else {
       const db = readDb();
@@ -511,7 +431,7 @@ export const dbStore = {
 
   updateUserRole: async (id: string, role: Role): Promise<User | null> => {
     if (isMongoConnected) {
-      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { role } as any, { returnDocument: "after" } as any);
+      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { role } as any, { new: true } as any);
       return mapMongoDoc<User>(updated);
     } else {
       const db = readDb();
@@ -523,7 +443,7 @@ export const dbStore = {
 
   updateUserTeam: async (id: string, teamId: string | undefined): Promise<User | null> => {
     if (isMongoConnected) {
-      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { teamId } as any, { returnDocument: "after" } as any);
+      const updated = await MongoUser.findOneAndUpdate({ _id: id } as any, { teamId } as any, { new: true } as any);
       return mapMongoDoc<User>(updated);
     } else {
       const db = readDb();
@@ -544,9 +464,7 @@ export const dbStore = {
   },
 
   // --- SESSIONS ---
-  // The cookie holds the token; the database only ever sees its hash.
-  createSession: async (rawToken: string, userId: string, expiresAt: string): Promise<void> => {
-    const token = hashToken(rawToken);
+  createSession: async (token: string, userId: string, expiresAt: string): Promise<void> => {
     const createdAt = new Date().toISOString();
     if (isMongoConnected) {
       await MongoSession.create({ _id: token, userId, createdAt, expiresAt: new Date(expiresAt) } as any);
@@ -557,9 +475,7 @@ export const dbStore = {
     }
   },
 
-  getSession: async (rawToken: string): Promise<{ userId: string; expiresAt: string } | null> => {
-    if (typeof rawToken !== "string") return null;
-    const token = hashToken(rawToken);
+  getSession: async (token: string): Promise<{ userId: string; expiresAt: string } | null> => {
     if (isMongoConnected) {
       const doc = await MongoSession.findOne({ _id: token } as any);
       if (!doc) return null;
@@ -572,8 +488,7 @@ export const dbStore = {
     return session ? { userId: session.userId, expiresAt: session.expiresAt } : null;
   },
 
-  deleteSession: async (rawToken: string): Promise<void> => {
-    const token = hashToken(rawToken);
+  deleteSession: async (token: string): Promise<void> => {
     if (isMongoConnected) {
       await MongoSession.deleteOne({ _id: token } as any);
     } else {
@@ -593,8 +508,7 @@ export const dbStore = {
     }
   },
 
-  setResetToken: async (id: string, rawToken: string, expiry: string): Promise<void> => {
-    const token = hashToken(rawToken);
+  updateUserResetToken: async (id: string, token: string | null, expiry: string | null): Promise<void> => {
     if (isMongoConnected) {
       await MongoUser.updateOne({ _id: id } as any, { resetToken: token, resetTokenExpiry: expiry } as any);
     } else {
@@ -607,27 +521,12 @@ export const dbStore = {
       }
     }
   },
-  /** Sets the new password and uses up the token in one step, so a token can never work twice. */
-  consumeResetToken: async (rawToken: string, passwordHash: string): Promise<User | null> => {
-    if (typeof rawToken !== "string" || !rawToken) return null;
-    const token = hashToken(rawToken);
-    const now = new Date().toISOString();
+  getUserByResetToken: async (token: string): Promise<User | null> => {
     if (isMongoConnected) {
-      const doc = await MongoUser.findOneAndUpdate(
-        { resetToken: token, resetTokenExpiry: { $gt: now } } as any,
-        { $set: { passwordHash }, $unset: { resetToken: "", resetTokenExpiry: "" } } as any,
-        { returnDocument: "after" } as any
-      );
+      const doc = await MongoUser.findOne({ resetToken: token } as any);
       return mapMongoDoc<User>(doc);
     }
-    const db = readDb();
-    const user = db.users.find((u: any) => u.resetToken === token && u.resetTokenExpiry > now) as any;
-    if (!user) return null;
-    user.passwordHash = passwordHash;
-    delete user.resetToken;
-    delete user.resetTokenExpiry;
-    writeDb(db);
-    return user;
+    return readDb().users.find((u: any) => u.resetToken === token) || null;
   },
   deleteUser: async (id: string): Promise<boolean> => {
     if (isMongoConnected) {
@@ -659,7 +558,6 @@ export const dbStore = {
   },
 
   getProjectById: async (id: string): Promise<Project | null> => {
-    if (typeof id !== "string") return null;
     if (isMongoConnected) {
       const doc = await MongoProject.findOne({ _id: id } as any);
       return mapMongoDoc<Project>(doc);
@@ -685,7 +583,7 @@ export const dbStore = {
 
   updateProject: async (id: string, data: Partial<Project>): Promise<Project | null> => {
     if (isMongoConnected) {
-      const updated = await MongoProject.findOneAndUpdate({ _id: id } as any, { $set: data } as any, { returnDocument: "after" } as any);
+      const updated = await MongoProject.findOneAndUpdate({ _id: id } as any, { $set: data } as any, { new: true } as any);
       return mapMongoDoc<Project>(updated);
     } else {
       const db = readDb();
@@ -765,7 +663,6 @@ export const dbStore = {
   },
 
   getTaskById: async (id: string): Promise<Task | null> => {
-    if (typeof id !== "string") return null;
     if (isMongoConnected) {
       const doc = await MongoTask.findOne({ _id: id } as any);
       return normalizeTask(mapMongoDoc<Task>(doc));
@@ -789,23 +686,15 @@ export const dbStore = {
     }
   },
 
-  /** With `move`, saves only while the task still has the status it is moved from, and records the change with it. */
-  updateTask: async (id: string, data: Partial<Task>, move?: { from: Task["status"]; change: StatusChange }): Promise<Task | null> => {
-    const finished = move?.change.status === "Done";
+  updateTask: async (id: string, data: Partial<Task>): Promise<Task | null> => {
     if (isMongoConnected) {
-      const set = finished ? { ...data, completedAt: move!.change.at } : data;
-      const updated = await MongoTask.findOneAndUpdate(
-        { _id: id, ...(move ? { status: move.from } : {}) } as any,
-        { $set: set, ...(move ? { $push: { statusHistory: move.change } } : {}), ...(move && !finished ? { $unset: { completedAt: "" } } : {}) } as any,
-        { returnDocument: "after" } as any
-      );
+      const updated = await MongoTask.findOneAndUpdate({ _id: id } as any, { $set: data } as any, { new: true } as any);
       return mapMongoDoc<Task>(updated);
     } else {
       const db = readDb();
       const index = db.tasks.findIndex(t => t.id === id);
-      if (index === -1 || (move && db.tasks[index].status !== move.from)) return null;
-      const old = db.tasks[index];
-      db.tasks[index] = { ...old, ...data, ...(move ? { completedAt: finished ? move.change.at : undefined, statusHistory: [...(old.statusHistory ?? []), move.change] } : {}) };
+      if (index === -1) return null;
+      db.tasks[index] = { ...db.tasks[index], ...data };
       writeDb(db);
       return db.tasks[index];
     }
@@ -868,7 +757,7 @@ export const dbStore = {
       const updated = await MongoTask.findOneAndUpdate(
         { _id: taskId } as any,
         { $push: { timeLogs: newLog } } as any,
-        { returnDocument: "after" } as any
+        { new: true } as any
       );
       return updated ? newLog : null;
     } else {
@@ -879,21 +768,6 @@ export const dbStore = {
       writeDb(db);
       return newLog;
     }
-  },
-
-  /** True while any project, task or comment still shows this uploaded file. */
-  isAssetInUse: async (url: string): Promise<boolean> => {
-    if (isMongoConnected) {
-      const part = { $regex: escapeRegex(url) };
-      const found = await Promise.all([
-        MongoProject.exists({ $or: [{ coverImageUrl: url }, { "files.url": url }, { richTextDescription: part }] } as any),
-        MongoTask.exists({ $or: [{ images: url }, { "subTasks.images": url }, { richTextDesc: part }] } as any),
-        MongoComment.exists({ $or: [{ images: url }, { content: part }] } as any),
-      ]);
-      return found.some(Boolean);
-    }
-    const { projects, tasks, comments } = readDb();
-    return JSON.stringify([projects, tasks, comments]).includes(JSON.stringify(url).slice(1, -1));
   },
 
   // --- COMMENTS ---
@@ -961,7 +835,7 @@ export const dbStore = {
       const updated = await MongoComment.findOneAndUpdate(
         { _id: id } as any,
         { $set: { content, editedAt, ...(images !== undefined ? { images } : {}), ...(resolved !== undefined ? { resolved } : {}) } } as any,
-        { returnDocument: "after" } as any
+        { new: true } as any
       );
       return mapMongoDoc<Comment>(updated);
     } else {
@@ -1003,7 +877,6 @@ export const dbStore = {
   },
 
   getTeamById: async (id: string): Promise<Team | null> => {
-    if (typeof id !== "string") return null;
     if (isMongoConnected) {
       const doc = await MongoTeam.findOne({ _id: id } as any);
       return mapMongoDoc<Team>(doc);
@@ -1032,7 +905,7 @@ export const dbStore = {
 
   updateTeam: async (id: string, data: Partial<Team>): Promise<Team | null> => {
     if (isMongoConnected) {
-      const updated = await MongoTeam.findOneAndUpdate({ _id: id } as any, { $set: data } as any, { returnDocument: "after" } as any);
+      const updated = await MongoTeam.findOneAndUpdate({ _id: id } as any, { $set: data } as any, { new: true } as any);
       return mapMongoDoc<Team>(updated);
     } else {
       const db = readDb();
@@ -1092,13 +965,13 @@ export const dbStore = {
     }
   },
 
-  markNotificationAsRead: async (id: string, userId: string): Promise<Notification | null> => {
+  markNotificationAsRead: async (id: string): Promise<Notification | null> => {
     if (isMongoConnected) {
-      const updated = await MongoNotification.findOneAndUpdate({ _id: id, userId } as any, { isRead: true } as any, { returnDocument: "after" } as any);
+      const updated = await MongoNotification.findOneAndUpdate({ _id: id } as any, { isRead: true } as any, { new: true } as any);
       return mapMongoDoc<Notification>(updated);
     } else {
       const db = readDb();
-      const target = db.notifications.find(n => n.id === id && n.userId === userId);
+      const target = db.notifications.find(n => n.id === id);
       if (target) { target.isRead = true; writeDb(db); }
       return target || null;
     }
@@ -1192,7 +1065,6 @@ export const dbStore = {
   },
 
   getInvitationById: async (id: string): Promise<Invitation | null> => {
-    if (typeof id !== "string") return null;
     let invite: Invitation | null = null;
     if (isMongoConnected) {
       const doc = await MongoInvitation.findOne({ _id: id } as any);
@@ -1236,16 +1108,6 @@ export const dbStore = {
   },
 
   useInvitation: async (id: string): Promise<boolean> => {
-    if (isMongoConnected) {
-      // Checked and counted in one step, so two people cannot share the last use.
-      const used: any = await MongoInvitation.findOneAndUpdate(
-        { _id: id, status: "active", $or: [{ usedLimit: 0 }, { $expr: { $lt: ["$usedCount", "$usedLimit"] } }] } as any,
-        { $inc: { usedCount: 1 } } as any,
-        { returnDocument: "after" } as any
-      );
-      if (used && used.usedLimit > 0 && used.usedCount >= used.usedLimit) await MongoInvitation.updateOne({ _id: id } as any, { $set: { status: "used_up" } });
-      return !!used;
-    }
     const invite = await dbStore.getInvitationById(id);
     if (!invite || invite.status !== "active") return false;
 
@@ -1255,14 +1117,22 @@ export const dbStore = {
       newStatus = "used_up";
     }
 
-    const db = readDb();
-    if (!db.invitations) db.invitations = [];
-    const index = db.invitations.findIndex(i => i.id === id);
-    if (index === -1) return false;
-    db.invitations[index].usedCount = newUsedCount;
-    db.invitations[index].status = newStatus;
-    writeDb(db);
-    return true;
+    if (isMongoConnected) {
+      await MongoInvitation.updateOne({ _id: id } as any, {
+        $inc: { usedCount: 1 },
+        $set: { status: newStatus },
+      });
+      return true;
+    } else {
+      const db = readDb();
+      if (!db.invitations) db.invitations = [];
+      const index = db.invitations.findIndex(i => i.id === id);
+      if (index === -1) return false;
+      db.invitations[index].usedCount = newUsedCount;
+      db.invitations[index].status = newStatus;
+      writeDb(db);
+      return true;
+    }
   },
 
   revokeInvitation: async (id: string): Promise<boolean> => {

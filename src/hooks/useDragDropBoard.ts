@@ -1,69 +1,134 @@
-import { useEffect, useRef, useState } from "react";
-import { closestCorners, CollisionDetection, DndContextProps, KeyboardSensor, MouseSensor, pointerWithin, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
-import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
+import { useState, useCallback, useRef, useEffect } from "react";
+import {
+    DragEndEvent,
+    DragOverEvent,
+    DragStartEvent,
+    PointerSensor,
+    TouchSensor,
+    useSensor,
+    useSensors,
+} from "@dnd-kit/core";
 import { Task } from "../types/index.js";
-import { apiSend } from "../lib/api.js";
-import { notifyError } from "../store/feedback-store.js";
 
-export const BOARD_STATUSES: Task["status"][] = ["To Do", "In Progress", "Review", "Done"];
+export const BOARD_STATUSES: Task["status"][] = [
+    "To Do",
+    "In Progress",
+    "Review",
+    "Done",
+];
 
-/** What the pointer is over. Between columns, and with the keyboard, the nearest one. */
-const findTarget: CollisionDetection = (args) => {
-  const under = pointerWithin(args);
-  return under.length ? under : closestCorners(args);
-};
+export function useDragDropBoard(
+    tasks: Task[],
+    onTaskUpdated: () => void
+) {
+    const [localTasks, setLocalTasks] = useState<Task[]>(tasks);
+    const [activeTask, setActiveTask] = useState<Task | null>(null);
+    const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const isDragging = useRef(false);
+    const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-/** Moves a task between statuses. The move shows at once and goes back if the server refuses it. */
-export function useDragDropBoard(tasks: Task[], onTaskUpdated: () => void) {
-  const [localTasks, setLocalTasks] = useState(tasks);
-  const [activeTask, setActiveTask] = useState<Task | null>(null);
-  const isDragging = useRef(false);
-  useEffect(() => { if (!isDragging.current) setLocalTasks(tasks); }, [tasks]);
+    useEffect(() => {
+        return () => {
+            if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+        };
+    }, []);
 
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] } }),
-  );
-  const nameOf = (id: string | number) => localTasks.find((t) => t.id === id)?.title ?? "The task";
-  const statusOf = (id: string | number | undefined) => BOARD_STATUSES.find((s) => s === id) ?? localTasks.find((t) => t.id === id)?.status;
-  const stop = () => { isDragging.current = false; setActiveTask(null); };
+    useEffect(() => {
+        if (!isDragging.current) setLocalTasks(tasks);
+    }, [tasks]);
 
-  const contextProps: DndContextProps = {
-    sensors,
-    collisionDetection: findTarget,
-    accessibility: {
-      screenReaderInstructions: { draggable: "Press Space to pick up the task, the arrow keys to move it to another status, Space again to drop it, or Escape to cancel." },
-      announcements: {
-        onDragStart: ({ active }) => `Picked up ${nameOf(active.id)}.`,
-        onDragOver: ({ active, over }) => (over ? `${nameOf(active.id)} is over ${statusOf(over.id)}.` : undefined),
-        onDragEnd: ({ active }) => `Dropped ${nameOf(active.id)} in ${statusOf(active.id)}.`,
-        onDragCancel: ({ active }) => `${nameOf(active.id)} was not moved.`,
-      },
-    },
-    onDragStart: ({ active }) => {
-      isDragging.current = true;
-      setActiveTask(localTasks.find((t) => t.id === active.id) ?? null);
-    },
-    onDragOver: ({ active, over }) => {
-      const status = statusOf(over?.id);
-      if (status && status !== statusOf(active.id)) setLocalTasks((prev) => prev.map((t) => (t.id === active.id ? { ...t, status } : t)));
-    },
-    onDragCancel: () => { stop(); setLocalTasks(tasks); },
-    onDragEnd: async ({ active, over }) => {
-      stop();
-      const status = statusOf(active.id);
-      if (!over) { setLocalTasks(tasks); return; }
-      if (!status || tasks.find((t) => t.id === active.id)?.status === status) return;
-      try {
-        await apiSend(`/api/tasks/${active.id}`, "PUT", { status });
-        onTaskUpdated();
-      } catch (e) {
+    const handleNativeDragOver = useCallback((e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+    }, []);
+
+    const handleNativeDrop = useCallback((e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+    }, []);
+
+    const sensors = useSensors(
+        useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+        useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } })
+    );
+
+    const handleDragStart = useCallback((event: DragStartEvent) => {
+        isDragging.current = true;
+        setErrorMsg(null);
+        const task = localTasks.find((t) => t.id === event.active.id);
+        setActiveTask(task ?? null);
+    }, [localTasks]);
+
+    const handleDragOver = useCallback((event: DragOverEvent) => {
+        const { active, over } = event;
+        if (!over) return;
+        const overTask = localTasks.find((t) => t.id === over.id);
+        const overStatus = overTask
+            ? overTask.status
+            : BOARD_STATUSES.includes(over.id as Task["status"])
+                ? (over.id as Task["status"])
+                : null;
+        if (!overStatus) return;
+        setLocalTasks((prev) =>
+            prev.map((t) => (t.id === active.id ? { ...t, status: overStatus } : t))
+        );
+    }, [localTasks]);
+
+    const handleDragEnd = useCallback(
+        async (event: DragEndEvent) => {
+            isDragging.current = false;
+            setActiveTask(null);
+            const { active, over } = event;
+            if (!over) return;
+
+            const movedTask = localTasks.find((t) => t.id === active.id);
+            if (!movedTask) return;
+
+            const newStatus = movedTask.status;
+            const originalTask = tasks.find((t) => t.id === active.id);
+            if (!originalTask || originalTask.status === newStatus) return;
+
+            try {
+                const res = await fetch(`/api/tasks/${active.id}`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "include",
+                    body: JSON.stringify({ status: newStatus }),
+                });
+                if (!res.ok) {
+                    const data = await res.json().catch(() => ({} as { error?: string }));
+                    setLocalTasks(tasks);
+                    setErrorMsg(data.error || "Could not move task — change rolled back.");
+                    setTimeout(() => setErrorMsg(null), 4000);
+                } else {
+                    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+                    refreshTimerRef.current = setTimeout(() => onTaskUpdated(), 500);
+                }
+            } catch {
+                setLocalTasks(tasks);
+                setErrorMsg("Network error — task move rolled back.");
+                setTimeout(() => setErrorMsg(null), 4000);
+            }
+        },
+        [localTasks, tasks, onTaskUpdated]
+    );
+
+    const handleDragCancel = useCallback(() => {
+        isDragging.current = false;
+        setActiveTask(null);
         setLocalTasks(tasks);
-        notifyError(e, "The task could not be moved, so it was put back.");
-        onTaskUpdated();
-      }
-    },
-  };
-  return { localTasks, activeTask, contextProps };
+    }, [tasks]);
+
+    return {
+        localTasks,
+        activeTask,
+        errorMsg,
+        sensors,
+        handleDragStart,
+        handleDragOver,
+        handleDragEnd,
+        handleDragCancel,
+        handleNativeDragOver,
+        handleNativeDrop,
+    };
 }

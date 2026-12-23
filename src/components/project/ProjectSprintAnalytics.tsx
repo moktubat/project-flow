@@ -1,194 +1,275 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, CheckCircle2, Clock, ShieldAlert, Timer } from "lucide-react";
-import { Project, Task, User } from "../../types/index.js";
-import { cx } from "../../lib/cx.js";
-import { daysUntil, formatDay, formatHours, isOverdue, localDay, roleLabel, today } from "../../lib/format.js";
-import { finishUnknown, wasDone } from "../../lib/project-status.js";
-import { Avatar } from "../ui/Avatar.js";
-import { Badge } from "../ui/Badge.js";
-import { EmptyState } from "../ui/EmptyState.js";
-import { Progress } from "../ui/Progress.js";
-import { Tabs } from "../ui/Tabs.js";
+import { useState, useMemo } from "react";
+import { Task, User, Project } from "../../types/index.js";
+import { TrendingDown, Users, BarChart4, Clock, Zap, ShieldAlert, RefreshCw } from "lucide-react";
 
-const DAY = 86_400_000;
-const logged = (t: Task) => t.timeLogs.reduce((sum, l) => sum + l.hours, 0);
-const sum = (tasks: Task[], of: (t: Task) => number) => tasks.reduce((total, t) => total + of(t), 0);
-const toDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const STATUS_BARS: [Task["status"], string][] = [["To Do", "bg-muted"], ["In Progress", "bg-primary"], ["Review", "bg-warning-600"], ["Done", "bg-success"]];
+interface ProjectSprintAnalyticsProps {
+  tasks: Task[];
+  users: User[];
+  project: Project;
+}
 
-export function ProjectSprintAnalytics({ tasks, users, project }: { tasks: Task[]; users: User[]; project: Project }) {
-  const [tab, setTab] = useState<"burndown" | "workload" | "breakdown">("burndown");
-  const weekAgo = Date.now() - 7 * DAY;
-  const done = tasks.filter((t) => t.status === "Done").length;
-  const late = tasks.filter((t) => isOverdue(t.dueDate, t.status)).length;
-  const estimated = sum(tasks, (t) => t.estimatedHours);
-  // Older finished tasks have no finish date, so the burndown cannot place them.
-  const known = tasks.filter((t) => !finishUnknown(t));
-  const measured = sum(known, (t) => t.estimatedHours);
-  const thisWeek = sum(tasks, (t) => t.timeLogs.filter((l) => Date.parse(l.createdAt) >= weekAgo).reduce((a, l) => a + l.hours, 0));
-  if (!tasks.length) return <EmptyState icon={BarChart3} title="Nothing to measure yet" subtitle="Add tasks to see progress, workload and time." />;
+export function ProjectSprintAnalytics({ tasks, users, project }: ProjectSprintAnalyticsProps) {
+  const [tab, setTab] = useState<"burndown" | "workload" | "breakout">("burndown");
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const stats = [
-    { label: "Done", value: `${Math.round((done / tasks.length) * 100)}%`, note: `${done} of ${tasks.length} tasks`, icon: CheckCircle2 },
-    { label: "Estimated", value: formatHours(estimated), note: `${formatHours(sum(tasks, logged))} logged`, icon: Clock },
-    { label: "Overdue", value: String(late), note: late === 1 ? "task past its due date" : "tasks past their due date", icon: ShieldAlert },
-    { label: "Last 7 days", value: formatHours(thisWeek), note: "logged by everyone", icon: Timer },
+  const active = useMemo(() => tasks.filter((t) => !t.deleted), [tasks]);
+
+  const kpis = useMemo(() => {
+    const total = active.length;
+    const done = active.filter((t) => t.status === "Done").length;
+    const est = active.reduce((s, t) => s + (t.estimatedHours ?? 0), 0);
+    const logged = active.reduce((s, t) => s + t.timeLogs.reduce((a, l) => a + l.hours, 0), 0);
+    const now = new Date();
+    const overdue = active.filter((t) => t.status !== "Done" && t.dueDate && new Date(t.dueDate) < now).length;
+    return {
+      pct: total > 0 ? Math.round((done / total) * 100) : 0,
+      done, total, est, logged, overdue,
+      velocity: (logged / 30).toFixed(1),
+    };
+  }, [active]);
+
+  const statusData = useMemo(() => {
+    const t = active.length || 1;
+    return [
+      { name: "To Do", count: active.filter((x) => x.status === "To Do").length, color: "#A0A0A0" },
+      { name: "In Progress", count: active.filter((x) => x.status === "In Progress").length, color: "#0038BC" },
+      { name: "Review", count: active.filter((x) => x.status === "Review").length, color: "#EF8F00" },
+      { name: "Done", count: active.filter((x) => x.status === "Done").length, color: "#22c55e" },
+    ].map((s) => ({ ...s, pct: Math.round((s.count / t) * 100) }));
+  }, [active]);
+
+  const burndown = useMemo(() => {
+    let start = project.startDate ? new Date(project.startDate) : new Date();
+    let end = project.endDate ? new Date(project.endDate) : new Date(Date.now() + 14 * 86400000);
+
+    if (isNaN(start.getTime())) start = new Date();
+    if (isNaN(end.getTime())) end = new Date(Date.now() + 14 * 86400000);
+
+    let days = Math.ceil((end.getTime() - start.getTime()) / 86400000);
+
+    if (days < 0) {
+      [start, end] = [end, start];
+      days = Math.ceil((end.getTime() - start.getTime()) / 86400000);
+    }
+
+    if (days <= 0) days = 1;
+
+    if (days > 45) days = 45;
+
+    const tot = active.reduce((s, t) => s + (t.estimatedHours ?? 0), 0);
+    return Array.from({ length: days + 1 }, (_, i) => {
+      const date = new Date(start.getTime() + i * 86400000).toISOString().split("T")[0];
+      const ideal = parseFloat((tot * (1 - i / days)).toFixed(1));
+      let actual = tot;
+      active.forEach((t) => { if (t.status === "Done" && t.dueDate && t.dueDate <= date) actual -= (t.estimatedHours ?? 0); });
+      return { i, date, ideal: Math.max(0, ideal), actual: Math.max(0, actual) };
+    });
+  }, [project, active]);
+
+  const burnSvg = useMemo(() => {
+    if (!burndown.length) return null;
+    const W = 560, H = 240, P = 36;
+    const maxH = Math.max(kpis.est || 10, ...burndown.map((d) => d.ideal));
+    const gx = (i: number) => P + (i / (burndown.length - 1)) * (W - 2 * P);
+    const gy = (h: number) => H - P - (h / maxH) * (H - 2 * P);
+    const ideal = burndown.map((d, i) => `${i === 0 ? "M" : "L"}${gx(i)} ${gy(d.ideal)}`).join(" ");
+    const actual = burndown.map((d, i) => `${i === 0 ? "M" : "L"}${gx(i)} ${gy(d.actual)}`).join(" ");
+    const grids = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(maxH * f));
+    return { W, H, P, gx, gy, ideal, actual, grids, maxH };
+  }, [burndown, kpis.est]);
+
+  const workloads = useMemo(() =>
+    users.map((u) => {
+      const mine = active.filter((t) => t.assignees.some((a) => a.userId === u.id));
+      const done = mine.filter((t) => t.status === "Done").length;
+      const est = mine.reduce((s, t) => s + (t.estimatedHours ?? 0), 0);
+      const log = mine.reduce((s, t) => s + t.timeLogs.reduce((a, l) => a + l.hours, 0), 0);
+      return { user: u, count: mine.length, donePct: mine.length > 0 ? Math.round((done / mine.length) * 100) : 0, est, log, overloaded: est >= 30 };
+    }).sort((a, b) => b.est - a.est),
+    [users, active]);
+
+  const catData = useMemo(() => {
+    const map: Record<string, number> = {};
+    active.forEach((t) => { map[t.category] = (map[t.category] ?? 0) + 1; });
+    const tot = active.length || 1;
+    return Object.entries(map).map(([cat, n]) => ({ cat, n, pct: Math.round((n / tot) * 100) })).sort((a, b) => b.n - a.n);
+  }, [active]);
+
+  const kpiCards = [
+    { label: "Completion", value: `${kpis.pct}%`, sub: `${kpis.done}/${kpis.total} tasks`, icon: Zap, accent: false },
+    { label: "Est. hours", value: `${kpis.est}h`, sub: `${kpis.logged}h logged`, icon: Clock, accent: false },
+    { label: "Overdue", value: `${kpis.overdue}`, sub: "Past deadline", icon: ShieldAlert, accent: kpis.overdue > 0 },
+    { label: "Velocity", value: `${kpis.velocity}h/d`, sub: "Avg daily rate", icon: RefreshCw, accent: false },
+  ];
+
+  const TABS = [
+    { id: "burndown" as const, label: "Burndown", icon: TrendingDown },
+    { id: "workload" as const, label: "Workload", icon: Users },
+    { id: "breakout" as const, label: "Distribution", icon: BarChart4 },
   ];
 
   return (
-    <div className="space-y-6">
-      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {stats.map(({ label, value, note, icon: Icon }) => (
-          <div key={label} className="rounded-tile bg-surface-muted p-4">
-            <dt className="flex items-center gap-2 text-xs font-medium text-muted"><Icon className="size-3.5 text-primary" aria-hidden="true" />{label}</dt>
-            <dd className="mt-1"><span className="block text-2xl font-semibold">{value}</span><span className="text-xs font-medium text-muted">{note}</span></dd>
-          </div>
-        ))}
-      </dl>
-      <Tabs label="Analytics" value={tab} onChange={setTab} tabs={[{ value: "burndown", label: "Burndown" }, { value: "workload", label: "Workload" }, { value: "breakdown", label: "Breakdown" }]} />
-      {tab === "burndown" && !measured && <EmptyState icon={Clock} title="No estimates yet" subtitle="Add estimated hours to tasks to see the burndown." />}
-      {tab === "burndown" && measured > 0 && <Burndown tasks={known} project={project} estimated={measured} leftOut={tasks.length - known.length} />}
-      {tab === "workload" && <Workload tasks={tasks} users={users} />}
-      {tab === "breakdown" && (
-        <div className="grid gap-8 md:grid-cols-2">
-          <Bars title="By status" total={tasks.length} rows={STATUS_BARS.map(([name, color]) => ({ name, color, count: tasks.filter((t) => t.status === name).length }))} />
-          <Bars title="By category" total={tasks.length} rows={[...new Set(tasks.map((t) => t.category))].map((name) => ({ name, color: "bg-primary", count: tasks.filter((t) => t.category === name).length })).sort((a, b) => b.count - a.count)} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Bars({ title, total, rows }: { title: string; total: number; rows: { name: string; color: string; count: number }[] }) {
-  return (
-    <section>
-      <h3 className="mb-3 font-semibold">{title}</h3>
-      <ul className="space-y-3">
-        {rows.map((r) => (
-          <li key={r.name}>
-            <p className="mb-1 flex justify-between"><span>{r.name}</span><span className="text-xs text-muted">{r.count} ({Math.round((r.count / total) * 100)}%)</span></p>
-            <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-line"><div className={cx("h-full rounded-full", r.color)} style={{ width: `${(r.count / total) * 100}%` }} /></div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function Workload({ tasks, users }: { tasks: Task[]; users: User[] }) {
-  const rows = users
-    .map((user) => ({ user, own: tasks.filter((t) => t.assignees.some((a) => a.userId === user.id)) }))
-    .filter((r) => r.own.length)
-    .map((r) => ({ ...r, open: sum(r.own.filter((t) => t.status !== "Done"), (t) => t.estimatedHours) }))
-    .sort((a, b) => b.open - a.open);
-  if (!rows.length) return <EmptyState icon={BarChart3} title="No one is assigned yet" subtitle="Assign people to tasks to see their workload." />;
-  return (
-    <ul className="grid gap-3 md:grid-cols-2">
-      {rows.map(({ user, own, open }) => {
-        const finished = own.filter((t) => t.status === "Done").length;
-        return (
-          <li key={user.id} className="rounded-tile bg-surface-muted p-4">
-            <div className="flex items-center gap-3">
-              <Avatar name={user.name} size="md" />
-              <div className="min-w-0 flex-1"><p aria-hidden="true" className="truncate font-medium">{user.name}</p><p className="text-xs text-muted">{roleLabel(user.role)}</p></div>
-              {open >= 30 && <Badge tone="danger">Over 30h open</Badge>}
+    <div className="space-y-5">
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {kpiCards.map(({ label, value, sub, icon: Icon, accent }) => (
+          <div key={label} className="bg-white border border-[#E8E8E8] rounded-xl p-4">
+            <div className="flex items-start justify-between mb-3">
+              <p className="text-sm text-[#737373]">{label}</p>
+              <div className={`p-2 rounded-lg ${accent ? "bg-[#fef3dc]" : "bg-[#e8edfb]"}`}>
+                <Icon className={`w-4 h-4 ${accent ? "text-[#EF8F00]" : "text-[#0038BC]"}`} />
+              </div>
             </div>
-            <p className="mt-3 mb-1.5 flex flex-wrap justify-between gap-x-3 text-xs font-medium text-muted"><span>{finished} of {own.length} tasks done</span><span>{formatHours(open)} open · {formatHours(sum(own, logged))} logged on these tasks</span></p>
-            <Progress value={(finished / own.length) * 100} label={`${user.name}: tasks done`} />
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-const H = 240, LEFT = 44, RIGHT = 12, TOP = 12, BOTTOM = 28;
-
-function Burndown({ tasks, project, estimated, leftOut }: { tasks: Task[]; project: Project; estimated: number; leftOut: number }) {
-  const [hover, setHover] = useState<number | null>(null);
-  // Drawn at its real width, so the text keeps its size on every screen.
-  const [W, setW] = useState(640);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!box.current) return;
-    const observer = new ResizeObserver(([entry]) => setW(Math.max(240, Math.round(entry.contentRect.width))));
-    observer.observe(box.current);
-    return () => observer.disconnect();
-  }, []);
-  const points = useMemo(() => {
-    const dates = tasks.map((t) => t.dueDate.slice(0, 10)).filter(Boolean).sort();
-    const start = Date.parse(project.startDate || dates[0] || toDay(Date.now()));
-    const planEnd = Math.max(Date.parse(project.endDate || dates.at(-1) || ""), start + DAY) || start + 14 * DAY;
-    // Work that runs past the plan stays on the chart: up to today, or to the day the last task was finished.
-    const lastChange = tasks.flatMap((t) => (t.statusHistory ?? []).map((c) => localDay(c.at))).sort().at(-1);
-    const end = Math.max(planEnd, Date.parse(tasks.some((t) => t.status !== "Done") ? today() : lastChange ?? today()));
-    const days = Math.round((end - start) / DAY);
-    // Long projects are drawn at even steps, always with the first and last day.
-    const steps = Math.min(days, 40);
-    return Array.from({ length: steps + 1 }, (_, i) => {
-      const at = start + Math.round((i / steps) * days) * DAY;
-      const day = toDay(at);
-      const left = sum(tasks.filter((t) => !wasDone(t, day)), (t) => t.estimatedHours);
-      return { day, planned: estimated * Math.max(0, 1 - (at - start) / (planEnd - start)), left: daysUntil(day) <= 0 ? left : null };
-    });
-  }, [tasks, project.startDate, project.endDate, estimated]);
-
-  const x = (i: number) => LEFT + (i / (points.length - 1)) * (W - LEFT - RIGHT);
-  const y = (hours: number) => TOP + (1 - hours / estimated) * (H - TOP - BOTTOM);
-  const actual = points.map((p, i) => (p.left === null ? null : `${x(i)},${y(p.left)}`)).filter(Boolean);
-  const shown = hover === null ? null : points[hover];
-  const move = (e: React.PointerEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const at = (((e.clientX - rect.left) / rect.width) * W - LEFT) / (W - LEFT - RIGHT);
-    setHover(Math.max(0, Math.min(points.length - 1, Math.round(at * (points.length - 1)))));
-  };
-
-  return (
-    <figure>
-      <figcaption className="mb-3 flex flex-wrap items-start justify-between gap-3">
-        <span><span className="block font-semibold">Hours left</span><span className="text-xs font-medium text-muted">Each task leaves the chart on the day it was finished.{leftOut > 0 && ` ${leftOut === 1 ? "1 older task is" : `${leftOut} older tasks are`} left out, because the finish date wasn't recorded.`}</span></span>
-        <span className="flex gap-4 text-xs font-medium text-muted">
-          <span className="flex items-center gap-1.5"><span className="w-5 border-t-2 border-dashed border-muted" />Even pace</span>
-          <span className="flex items-center gap-1.5"><span className="w-5 border-t-2 border-primary-600" />Left</span>
-        </span>
-      </figcaption>
-      <div ref={box} className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Hours left, from ${formatDay(points[0].day)} to ${formatDay(points.at(-1)!.day)}. The table below has the numbers.`} onPointerMove={move} onPointerLeave={() => setHover(null)} className="h-auto w-full touch-pan-y">
-          {[0, 0.5, 1].map((f) => (
-            <g key={f}>
-              <line x1={LEFT} x2={W - RIGHT} y1={y(estimated * f)} y2={y(estimated * f)} className="stroke-line" />
-              <text x={LEFT - 8} y={y(estimated * f) + 4} textAnchor="end" className="fill-muted text-xs">{formatHours(Math.round(estimated * f * 10) / 10)}</text>
-            </g>
-          ))}
-          <text x={LEFT} y={H - 6} className="fill-muted text-xs">{formatDay(points[0].day)}</text>
-          <text x={W - RIGHT} y={H - 6} textAnchor="end" className="fill-muted text-xs">{formatDay(points.at(-1)!.day)}</text>
-          <polyline points={points.map((p, i) => `${x(i)},${y(p.planned)}`).join(" ")} fill="none" strokeWidth={2} strokeDasharray="5 5" className="stroke-muted" />
-          <polyline points={actual.join(" ")} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className="stroke-primary-600" />
-          {actual.length === 1 && <circle cx={x(0)} cy={y(points[0].left!)} r={4} className="fill-primary-600" />}
-          {shown && hover !== null && (
-            <g>
-              <line x1={x(hover)} x2={x(hover)} y1={TOP} y2={H - BOTTOM} className="stroke-edge" />
-              {shown.left !== null && <circle cx={x(hover)} cy={y(shown.left)} r={5} strokeWidth={2} className="fill-primary-600 stroke-surface" />}
-            </g>
-          )}
-        </svg>
-        {shown && hover !== null && (
-          <div className={cx("pointer-events-none absolute top-2 rounded-control bg-ink px-3 py-2 text-xs text-white", hover > points.length / 2 ? "left-14" : "right-3")}>
-            <p className="font-semibold">{formatDay(shown.day)}</p>
-            {shown.left !== null && <p>Left: {formatHours(shown.left)}</p>}
-            <p>Even pace: {formatHours(Math.round(shown.planned * 10) / 10)}</p>
+            <p className={`text-2xl font-bold ${accent && kpis.overdue > 0 ? "text-red-600" : "text-[#111111]"}`}>{value}</p>
+            <p className="text-xs text-[#A0A0A0] mt-1">{sub}</p>
           </div>
-        )}
+        ))}
       </div>
-      <details className="mt-3">
-        <summary className="inline-block rounded text-xs font-medium text-primary-700 hover:underline">Show as a table</summary>
-        <div className="mt-2 max-h-60 overflow-y-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="text-muted"><tr><th className="py-1.5 font-medium">Day</th><th className="font-medium">Left</th><th className="font-medium">Even pace</th></tr></thead>
-            <tbody className="divide-y divide-line">{points.map((p) => <tr key={p.day}><td className="py-1.5">{formatDay(p.day)}</td><td>{p.left === null ? "–" : formatHours(p.left)}</td><td>{formatHours(Math.round(p.planned * 10) / 10)}</td></tr>)}</tbody>
-          </table>
+
+      {/* Tabs */}
+      <div className="bg-white border border-[#E8E8E8] rounded-xl overflow-hidden">
+        <div className="flex border-b border-[#E8E8E8] px-4 pt-3 gap-1">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button key={id} onClick={() => setTab(id)}
+              className={`flex items-center gap-1.5 px-3 py-2 text-sm rounded-t-lg transition-colors -mb-px border-b-2 ${tab === id ? "border-[#0038BC] text-[#0038BC] font-semibold" : "border-transparent text-[#737373] hover:text-[#111111]"}`}>
+              <Icon className="w-4 h-4" />
+              {label}
+            </button>
+          ))}
         </div>
-      </details>
-    </figure>
+
+        <div className="p-5">
+          {/* Burndown */}
+          {tab === "burndown" && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-[#111111]">Sprint Burndown</p>
+                  <p className="text-xs text-[#737373] mt-0.5">Ideal vs actual remaining hours</p>
+                </div>
+                <div className="flex items-center gap-4 text-xs text-[#737373]">
+                  <span className="flex items-center gap-1.5"><span className="w-6 border-t-2 border-dashed border-[#D0D0D0] inline-block" /> Ideal</span>
+                  <span className="flex items-center gap-1.5"><span className="w-6 h-1.5 bg-[#0038BC] rounded inline-block" /> Actual</span>
+                </div>
+              </div>
+
+              {kpis.est === 0 ? (
+                <p className="text-sm text-[#A0A0A0] py-10 text-center">Add estimated hours to tasks to see the burndown chart.</p>
+              ) : burnSvg && (
+                <div className="relative border border-[#E8E8E8] rounded-lg bg-[#F7F8FA] p-2">
+                  <svg viewBox={`0 0 ${burnSvg.W} ${burnSvg.H}`} className="w-full h-auto">
+                    {burnSvg.grids.map((h, i) => (
+                      <g key={i}>
+                        <line x1={burnSvg.P} y1={burnSvg.gy(h)} x2={burnSvg.W - burnSvg.P} y2={burnSvg.gy(h)} stroke="#E8E8E8" strokeWidth="1" />
+                        <text x={burnSvg.P - 6} y={burnSvg.gy(h) + 4} fill="#A0A0A0" fontSize="10" textAnchor="end">{h}h</text>
+                      </g>
+                    ))}
+                    <path d={burnSvg.ideal} fill="none" stroke="#D0D0D0" strokeWidth="1.5" strokeDasharray="4 3" />
+                    <path d={burnSvg.actual} fill="none" stroke="#0038BC" strokeWidth="2.5" strokeLinecap="round" />
+                    {burndown.map((d, i) => (
+                      <circle key={i} cx={burnSvg.gx(i)} cy={burnSvg.gy(d.actual)} r={hoverIdx === i ? 6 : 3}
+                        fill="#0038BC" stroke="white" strokeWidth="1.5"
+                        className="cursor-pointer transition-all"
+                        onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)} />
+                    ))}
+                  </svg>
+                  {hoverIdx !== null && burndown[hoverIdx] && (
+                    <div className="absolute top-3 left-10 bg-[#111111] text-white text-xs rounded-lg px-3 py-2 pointer-events-none space-y-0.5">
+                      <p className="font-medium">Day {hoverIdx} · {burndown[hoverIdx].date}</p>
+                      <p>Ideal: <span className="text-[#D0D0D0]">{burndown[hoverIdx].ideal}h</span></p>
+                      <p>Actual: <span className="text-green-400">{burndown[hoverIdx].actual}h</span></p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Workload */}
+          {tab === "workload" && (
+            <div className="space-y-3">
+              <p className="text-sm font-semibold text-[#111111]">Team Workload</p>
+              <p className="text-xs text-[#737373]">Estimated hours per member. Over 30h may indicate overload.</p>
+              {workloads.length === 0 ? <p className="text-sm text-[#A0A0A0]">No team members found.</p> : (
+                <div className="space-y-3 mt-3">
+                  {workloads.map(({ user, count, donePct, est, log, overloaded }) => (
+                    <div key={user.id} className={`p-4 rounded-xl border ${overloaded ? "border-red-200 bg-red-50/30" : "border-[#E8E8E8] bg-[#F7F8FA]"}`}>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold ${overloaded ? "bg-red-100 text-red-700" : "bg-[#e8edfb] text-[#0038BC]"}`}>
+                            {user.name.charAt(0)}
+                          </div>
+                          <div>
+                            <p className="text-sm font-semibold text-[#111111]">{user.name}</p>
+                            <p className="text-xs text-[#737373]">{user.role}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-4 text-xs text-[#737373]">
+                          <span>{count} tasks</span>
+                          <span className={overloaded ? "text-red-600 font-semibold" : ""}>{est}h est.</span>
+                          <span>{log}h logged</span>
+                          {overloaded && <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-medium">Overloaded</span>}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs text-[#737373] mb-1">
+                          <span>Progress</span><span>{donePct}%</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-[#EEEEEE] rounded-full">
+                          <div className={`h-full rounded-full ${overloaded ? "bg-red-500" : "bg-[#0038BC]"}`} style={{ width: `${donePct}%` }} />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Breakout */}
+          {tab === "breakout" && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+              <div>
+                <p className="text-sm font-semibold text-[#111111] mb-3">Status breakdown</p>
+                <div className="space-y-3">
+                  {statusData.map((s) => (
+                    <div key={s.name}>
+                      <div className="flex justify-between text-sm mb-1">
+                        <span className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: s.color }} />
+                          {s.name}
+                        </span>
+                        <span className="text-[#737373]">{s.count} ({s.pct}%)</span>
+                      </div>
+                      <div className="h-1.5 bg-[#EEEEEE] rounded-full">
+                        <div className="h-full rounded-full" style={{ width: `${s.pct}%`, backgroundColor: s.color }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="border-t md:border-t-0 md:border-l border-[#E8E8E8] pt-4 md:pt-0 md:pl-8">
+                <p className="text-sm font-semibold text-[#111111] mb-3">By category</p>
+                {catData.length === 0 ? <p className="text-sm text-[#A0A0A0]">No tasks yet.</p> : (
+                  <div className="space-y-3">
+                    {catData.map(({ cat, n, pct }) => (
+                      <div key={cat}>
+                        <div className="flex justify-between text-sm mb-1">
+                          <span>{cat}</span>
+                          <span className="text-[#737373]">{n} ({pct}%)</span>
+                        </div>
+                        <div className="h-1.5 bg-[#EEEEEE] rounded-full">
+                          <div className="h-full bg-[#0038BC] rounded-full" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

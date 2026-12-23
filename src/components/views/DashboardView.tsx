@@ -1,41 +1,36 @@
-import React from "react";
-import { AlertCircle, ArrowRight, Calendar, CheckSquare, Clock, FolderKanban, TrendingUp, Users } from "lucide-react";
+import React, { useEffect, useState } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
-import { Task, Role, UserStatus } from "../../types/index.js";
-import { usePeople } from "../../hooks/usePeople.js";
-import { useProjects } from "../../hooks/useProjects.js";
-import { useTasks } from "../../hooks/useTasks.js";
-import { cx } from "../../lib/cx.js";
-import { daysUntil, formatDay, formatHours, isOverdue } from "../../lib/format.js";
-import { Alert } from "../ui/Alert.js";
-import { Avatar } from "../ui/Avatar.js";
-import { OverdueBadge, PriorityBadge, StatusBadge } from "../ui/Badge.js";
 import { Button } from "../ui/Button.js";
-import { Card, IconChip, PageHeader } from "../ui/Card.js";
+import { Task, Project, User, Role, UserStatus } from "../../types/index.js";
+import {
+  FolderKanban, CheckSquare, Clock, AlertCircle,
+  Calendar, Users, ArrowRight, TrendingUp
+} from "lucide-react";
+import { TASK_STATUS_STYLES } from "@/src/lib/badge-styles.js";
+import { apiFetch } from "@/src/lib/api.js";
+import { Spinner } from "../ui/Spinner.js";
 import { EmptyState } from "../ui/EmptyState.js";
-import { Skeleton } from "../ui/Spinner.js";
 
-function StatCard({ label, value, note, icon }: { label: string; value: string | number; note: string; icon: React.ElementType }) {
+function StatCard({
+  label, value, sub, icon: Icon, accent = false,
+}: {
+  label: string; value: string | number; sub?: string;
+  icon: React.ElementType; accent?: boolean;
+}) {
   return (
-    <div className="rounded-card bg-surface p-5">
-      <p className="flex items-center gap-2 text-sm font-medium"><IconChip icon={icon} />{label}</p>
-      <p className="mt-3 text-2xl font-semibold">{value}</p>
-      <p className="text-xs font-medium text-muted">{note}</p>
+    <div className="bg-white rounded-xl border border-[#E8E8E8] p-5">
+      <div className="flex items-start justify-between mb-3">
+        <p className="text-sm text-slate-500">{label}</p>
+        <div className={`p-2 rounded-lg ${accent ? "bg-accent-light" : "bg-primary-light"}`}>
+          <Icon className={`w-4 h-4 ${accent ? "text-[#EF8F00]" : "text-[#0038BC]"}`} aria-hidden="true" />
+        </div>
+      </div>
+      <p className="text-2xl font-bold text-[#111111]">{value}</p>
+      {sub && <p className="text-xs text-[#A0A0A0] mt-1">{sub}</p>}
     </div>
   );
 }
-
-const TaskRow = ({ task, children }: { task: Task; children: React.ReactNode }) => (
-  <li>
-    <a href={`#/tasks/${task.id}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-5 py-3 transition-colors hover:bg-surface-muted">
-      <span className="min-w-0 flex-1 basis-48"><span className="block truncate font-medium">{task.title}</span><span className="block truncate text-xs text-muted">{task.projectName ?? task.category} · Due {formatDay(task.dueDate)}</span></span>
-      <span className="flex shrink-0 gap-1">{children}</span>
-    </a>
-  </li>
-);
-const rowList = "max-h-80 divide-y divide-line overflow-y-auto";
-const cardLink = "inline-flex items-center gap-1 text-primary-700 hover:underline";
 
 export function DashboardView() {
   usePageTitle("Dashboard", "Your ProjectFlow workspace overview — projects, tasks, deadlines, and team workload at a glance.");
@@ -43,96 +38,218 @@ export function DashboardView() {
   const user = useUIStore((s) => s.user);
   const navigate = useUIStore((s) => s.navigate);
 
-  const { tasks, isLoading: tasksLoading, error: tasksError } = useTasks();
-  const { projects, isLoading: projectsLoading, error: projectsError } = useProjects();
-  const { users, isLoading: peopleLoading, error: peopleError } = usePeople();
-  const isLoading = tasksLoading || projectsLoading || peopleLoading;
-  const error = tasksError ?? projectsError ?? peopleError;
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const open = tasks.filter((t) => t.status !== "Done");
-  const urgent = open.filter((t) => t.priority === "Critical" || t.priority === "High").length;
-  const totalLogged = tasks.reduce((sum, t) => sum + t.timeLogs.reduce((a, l) => a + l.hours, 0), 0);
-  const people = users.filter((u) => u.status === UserStatus.APPROVED);
+  useEffect(() => {
+    setIsLoading(true);
+    Promise.all([
+      apiFetch("/api/projects"),
+      apiFetch("/api/tasks"),
+      apiFetch("/api/users"),
+    ])
+      .then(async ([pR, tR, uR]) => {
+        const pJ = pR.ok ? await pR.json() : [];
+        const tJ = tR.ok ? await tR.json() : [];
+        const uJ = uR.ok ? await uR.json() : [];
+        return [pJ.data ?? pJ, tJ.data ?? tJ, uJ.data ?? uJ];
+      })
+      .then(([p, t, u]) => { setProjects(p); setTasks(t); setUsers(u); })
+      .finally(() => setIsLoading(false));
+  }, []);
+
+  const urgent = tasks.filter((t) => t.priority === "Critical" || t.priority === "High").length;
+  const totalLogged = tasks.reduce((s, t) => s + t.timeLogs.reduce((a, l) => a + l.hours, 0), 0);
   const pending = users.filter((u) => u.status === UserStatus.PENDING);
-  const canApprove = !!user && [Role.SUPER_ADMIN, Role.ADMIN, Role.PROJECT_MANAGER].includes(user.role);
+  const canApprove = user && (user.role === Role.SUPER_ADMIN || user.role === Role.ADMIN || user.role === Role.PROJECT_MANAGER);
 
-  const byDueDate = (a: Task, b: Task) => a.dueDate.localeCompare(b.dueDate);
-  const myTasks = open.filter((t) => t.assignees.some((a) => a.userId === user?.id || (user?.teamId && a.teamId === user.teamId))).sort(byDueDate);
-  const dueSoon = open.filter((t) => { const days = daysUntil(t.dueDate); return days >= 0 && days <= 7; }).sort(byDueDate);
+  const myTasks = tasks.filter((t) =>
+    t.assignees.some((a) => a.userId === user?.id || (user?.teamId && a.teamId === user.teamId))
+  );
 
-  const workload = people
-    .map((person) => ({ person, count: open.filter((t) => t.assignees.some((a) => a.userId === person.id)).length }))
-    .sort((a, b) => b.count - a.count || a.person.name.localeCompare(b.person.name));
-  const busiest = Math.max(1, ...workload.map((w) => w.count));
+  const upcomingDeadlines = tasks
+    .filter((t) => {
+      if (t.status === "Done") return false;
+      const diff = (new Date(t.dueDate).getTime() - Date.now()) / 86400000;
+      return diff >= 0 && diff <= 7;
+    })
+    .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+
+  const workloadCounts: Record<string, number> = {};
+  tasks.forEach((t) => t.assignees.forEach((a) => { if (a.userId) workloadCounts[a.userId] = (workloadCounts[a.userId] || 0) + 1; }));
+
+  const statusBadge: Record<string, string> = {
+    Done: "bg-green-50 text-green-700",
+    "In Progress": "bg-primary-light text-[#0038BC]",
+    Review: "bg-[#fef3dc] text-[#9a5b00]",
+    "To Do": "bg-[#F4F4F4] text-slate-500",
+  };
 
   if (isLoading) {
     return (
-      <div role="status" className="space-y-4">
-        <span className="sr-only">Loading your dashboard</span>
-        <Skeleton className="h-12 w-64" />
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{[1, 2, 3, 4].map((n) => <Skeleton key={n} className="h-32 rounded-card" />)}</div>
-        <div className="grid gap-4 lg:grid-cols-3"><Skeleton className="h-80 rounded-card lg:col-span-2" /><Skeleton className="h-80 rounded-card" /></div>
+      <div className="flex flex-col items-center justify-center py-32 gap-3">
+        <Spinner size="lg" className="py-0 w-auto" />
+        <p className="text-sm text-slate-500">Loading dashboard…</p>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="mb-6">
-        <PageHeader title={`Welcome back, ${user?.name?.split(" ")[0] ?? ""}`} note={new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}>
-          <Button onClick={() => navigate("projects")}>View projects <ArrowRight className="size-4" aria-hidden="true" /></Button>
-        </PageHeader>
-      </div>
-      <Alert message={error} />
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Projects" value={projects.length} note="You can open" icon={FolderKanban} />
-        <StatCard label="Open tasks" value={open.length} note={`${tasks.length - open.length} done`} icon={CheckSquare} />
-        <StatCard label="Urgent" value={urgent} note="High or critical" icon={AlertCircle} />
-        <StatCard label="Time logged" value={formatHours(totalLogged)} note="Across these projects" icon={Clock} />
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card icon={CheckSquare} title="My tasks" note={<a href="#/tasks" className={cardLink}>All tasks <ArrowRight className="size-3" aria-hidden="true" /></a>} className="lg:col-span-2" flush>
-          {myTasks.length ? (
-            <ul className={rowList}>{myTasks.map((t) => <TaskRow key={t.id} task={t}>{isOverdue(t.dueDate, t.status) && <OverdueBadge dueDate={t.dueDate} />}<PriorityBadge priority={t.priority} /><StatusBadge status={t.status} /></TaskRow>)}</ul>
-          ) : <EmptyState icon={CheckSquare} title="All clear" subtitle="You have no open tasks right now." />}
-        </Card>
-        <Card icon={Calendar} title="Due this week" flush>
-          {dueSoon.length ? (
-            <ul className={rowList}>{dueSoon.map((t) => <TaskRow key={t.id} task={t}><StatusBadge status={t.status} /></TaskRow>)}</ul>
-          ) : <EmptyState icon={Calendar} title="Nothing due" subtitle="No open task is due in the next 7 days." />}
-        </Card>
+    <div className="space-y-6">
+      {/* Welcome banner */}
+      <div className="bg-[#0038BC] rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-semibold text-white">
+            Welcome back, {user?.name?.split(" ")[0]}
+          </h2>
+          <p className="text-sm text-blue-200 mt-0.5">
+            {user?.role} · Here's what's happening today
+          </p>
+        </div>
+        <Button
+          onClick={() => navigate("projects")}
+          variant="outline"
+          className="bg-white/10 border-white/20 text-white hover:bg-white/20 shrink-0"
+        >
+          View projects
+          <ArrowRight className="w-4 h-4" />
+        </Button>
       </div>
 
-      <div className={cx("grid gap-4", canApprove && "lg:grid-cols-2")}>
-        <Card icon={TrendingUp} title="Team workload" note="Open tasks per person">
-          <ul className="max-h-72 space-y-4 overflow-y-auto">
-            {workload.map(({ person, count }) => (
-              <li key={person.id} className="flex items-center gap-3">
-                <Avatar name={person.name} size="md" />
-                <div className="min-w-0 flex-1">
-                  <p className="mb-1 flex justify-between gap-3"><span aria-hidden="true" className="truncate font-medium">{person.name}</span><span className="shrink-0 text-xs text-muted">{count} {count === 1 ? "task" : "tasks"}</span></p>
-                  <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${(count / busiest) * 100}%` }} /></div>
+      {/* KPI cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Total projects" value={projects.length} sub="In your workspace" icon={FolderKanban} />
+        <StatCard label="Active tasks" value={tasks.filter((t) => t.status !== "Done").length} sub="Awaiting completion" icon={CheckSquare} />
+        <StatCard label="Urgent items" value={urgent} sub="High or critical priority" icon={AlertCircle} accent />
+        <StatCard label="Hours logged" value={`${totalLogged}h`} sub="Across all projects" icon={Clock} />
+      </div>
+
+      {/* Main grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* My tasks */}
+        <div className="lg:col-span-2 bg-white rounded-xl border border-[#E8E8E8]">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-[#E8E8E8]">
+            <h3 className="font-semibold text-[#111111]">My assigned tasks</h3>
+            <span className="text-xs text-slate-500 bg-[#F4F4F4] px-2 py-0.5 rounded-md">{myTasks.length} tasks</span>
+          </div>
+          <div className="divide-y divide-[#F4F4F4] max-h-80 overflow-y-auto">
+            {myTasks.length > 0 ? myTasks.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => navigate(`tasks/${t.id}`)}
+                className="w-full text-left px-5 py-3.5 hover:bg-[#F7F8FA] transition-colors"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#111111] truncate">{t.title}</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {t.category} · Due {t.dueDate}
+                    </p>
+                  </div>
+                  <span className={`text-xs px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${TASK_STATUS_STYLES[t.priority] || "bg-[#F4F4F4] text-slate-500"}`}>
+                    {t.priority}
+                  </span>
                 </div>
-              </li>
-            ))}
-          </ul>
-        </Card>
-        {canApprove && (
-          <Card icon={Users} title="Access requests" note={pending.length ? `${pending.length} waiting` : undefined} flush>
-            {pending.length ? (
-              <ul className="max-h-72 divide-y divide-line overflow-y-auto">
-                {pending.map((u) => (
-                  <li key={u.id} className="flex items-center justify-between gap-3 px-5 py-3">
-                    <div className="min-w-0"><p className="truncate font-medium">{u.name}</p><p className="truncate text-xs text-muted">{u.email}</p></div>
-                    <Button onClick={() => navigate("users")} variant="outline" size="sm">Review</Button>
-                  </li>
-                ))}
-              </ul>
-            ) : <EmptyState icon={Users} title="No requests" subtitle="New access requests appear here." />}
-          </Card>
-        )}
+              </button>
+            )) : (
+              <EmptyState icon={CheckSquare} title="All clear!" subtitle="No tasks assigned to you right now." className="py-12" />
+            )}
+          </div>
+        </div>
+
+        {/* Upcoming deadlines */}
+        <div className="bg-white rounded-xl border border-[#E8E8E8]">
+          <div className="flex items-center gap-2 px-5 py-4 border-b border-[#E8E8E8]">
+            <Calendar className="w-4 h-4 text-[#EF8F00]" aria-hidden="true" />
+            <h3 className="font-semibold text-[#111111]">Due this week</h3>
+          </div>
+          <div className="divide-y divide-[#F4F4F4] max-h-80 overflow-y-auto">
+            {upcomingDeadlines.length > 0 ? upcomingDeadlines.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => navigate(`tasks/${t.id}`)}
+                className="w-full text-left px-5 py-3.5 hover:bg-[#F7F8FA] transition-colors"
+              >
+                <p className="text-sm font-medium text-[#111111] truncate">{t.title}</p>
+                <div className="flex items-center justify-between mt-1">
+                  <p className="text-xs text-[#EF8F00] font-medium">Due {t.dueDate}</p>
+                  <span className={`text-xs px-1.5 py-0.5 rounded ${statusBadge[t.status] || "bg-[#F4F4F4] text-slate-500"}`}>
+                    {t.status}
+                  </span>
+                </div>
+              </button>
+            )) : (
+              <EmptyState icon={Calendar} title="No deadlines this week" className="py-12" />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Secondary grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Workload */}
+        <div className="bg-white rounded-xl border border-[#E8E8E8]">
+          <div className="px-5 py-4 border-b border-[#E8E8E8]">
+            <h3 className="font-semibold text-[#111111]">Team workload</h3>
+          </div>
+          <div className="px-5 py-4 space-y-4 max-h-72 overflow-y-auto">
+            {users.filter((u) => u.status === UserStatus.APPROVED).map((u) => {
+              const count = workloadCounts[u.id] || 0;
+              const pct = Math.min(100, Math.round((count / Math.max(1, tasks.length)) * 100));
+              return (
+                <div key={u.id}>
+                  <div className="flex justify-between text-sm mb-1.5">
+                    <span className="font-medium text-[#111111]">{u.name}</span>
+                    <span className="text-slate-500">{count} task{count !== 1 ? "s" : ""}</span>
+                  </div>
+                  <div className="w-full bg-[#EEEEEE] rounded-full h-1.5">
+                    <div
+                      className="bg-[#0038BC] h-1.5 rounded-full transition-all"
+                      style={{ width: `${Math.max(3, pct)}%` }}
+                      role="progressbar"
+                      aria-valuenow={pct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Approval queue */}
+        <div className="bg-white rounded-xl border border-[#E8E8E8]">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-[#E8E8E8]">
+            <h3 className="font-semibold text-[#111111]">Account approvals</h3>
+            {pending.length > 0 && (
+              <span className="text-xs bg-accent-light text-[#9a5b00] border border-[#EF8F00]/20 px-2 py-0.5 rounded-md font-medium">
+                {pending.length} pending
+              </span>
+            )}
+          </div>
+          {canApprove ? (
+            <div className="divide-y divide-[#F4F4F4] max-h-72 overflow-y-auto">
+              {pending.length > 0 ? pending.map((u) => (
+                <div key={u.id} className="flex items-center justify-between px-5 py-3.5 gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#111111] truncate">{u.name}</p>
+                    <p className="text-xs text-slate-500 truncate">@{u.username} · {u.email}</p>
+                  </div>
+                  <Button onClick={() => navigate("users")} variant="outline" size="sm" className="shrink-0">
+                    Review
+                  </Button>
+                </div>
+              )) : (
+                <EmptyState icon={Users} title="No pending requests" className="py-12" />
+              )}
+            </div>
+          ) : (
+            <EmptyState icon={Users} title="Access restricted" subtitle="Only admins and project managers can approve accounts." className="py-12 px-5" />
+          )}
+        </div>
       </div>
     </div>
   );

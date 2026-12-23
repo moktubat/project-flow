@@ -1,158 +1,731 @@
-import { useState } from "react";
-import { Activity, Calendar, Clock, FileSpreadsheet, FileText, FolderKanban, ImageIcon, Plus, Trash2, TrendingUp, Users } from "lucide-react";
-import DOMPurify from "dompurify";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useProject } from "../../hooks/useProject.js";
 import { useTasks } from "../../hooks/useTasks.js";
-import { usePeople } from "../../hooks/usePeople.js";
-import { usePageTitle } from "../../hooks/usePageTitle.js";
 import { useUIStore } from "../../store/ui-store.js";
-import { askToConfirm, notify, notifyError } from "../../store/feedback-store.js";
-import { apiFetch } from "../../lib/api.js";
-import { formatDay, formatHours, today } from "../../lib/format.js";
-import { canManageProject } from "../../lib/permissions.js";
-import { projectHealth, projectStage } from "../../lib/project-status.js";
-import { Project, PROJECT_STAGES, ProjectStage } from "../../types/index.js";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
+import { Button } from "../ui/Button.js";
+import { Input } from "../ui/Input.js";
+import { SlidePanel } from "../ui/SlidePanel.js";
 import { ActivityStream } from "../ActivityStream.js";
 import { KanbanBoard } from "../kanban/KanbanBoard.js";
-import { CoverField, ProjectCover } from "../project/ProjectCover.js";
-import { ProjectFiles } from "../project/ProjectFiles.js";
-import { ProjectMembers } from "../project/ProjectMembers.js";
+import { MarkdownEditor } from "../editor/MarkdownEditor.js";
+import { TaskListBoard } from "../tasklist/TaskListBoard.js";
 import { ProjectSprintAnalytics } from "../project/ProjectSprintAnalytics.js";
-import { TaskForm } from "../task/TaskForm.js";
-import { Alert } from "../ui/Alert.js";
-import { AvatarGroup } from "../ui/Avatar.js";
-import { BackLink } from "../ui/BackLink.js";
-import { PriorityBadge, StatusBadge } from "../ui/Badge.js";
-import { Button, IconButton } from "../ui/Button.js";
-import { Card } from "../ui/Card.js";
 import { DateRangePicker } from "../ui/DateRangePicker.js";
-import { DescriptionEditor } from "../ui/DescriptionEditor.js";
-import { InlineEditText } from "../ui/InlineEditText.js";
-import { Progress } from "../ui/Progress.js";
+import { User } from "../../types/index.js";
+import { deriveProjectStatus } from "../../lib/project-status.js";
+import {
+  Plus, FileSpreadsheet, Trash2, Paperclip, Users,
+  ArrowLeft, TrendingUp, Clock, Download, Settings, Link,
+  Copy, Check, Pencil, X, Sparkles, ImageIcon, Save,
+} from "lucide-react";
+import DOMPurify from "dompurify";
+import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
+import { generateWithGemini } from "@/src/lib/ai-generate.js";
+import { apiFetch } from "@/src/lib/api.js";
+import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
+import { EmptyState } from "../ui/EmptyState.js";
 import { Select } from "../ui/Select.js";
-import { FormActions, SlidePanel } from "../ui/SlidePanel.js";
-import { Skeleton, SkeletonRows } from "../ui/Spinner.js";
-import { Tabs } from "../ui/Tabs.js";
+import { Dropzone } from "../ui/Dropzone.js";
+import { TaskForm } from "../task/TaskForm.js";
+import { InlineEditText } from "../ui/InlineEditText.js";
+
+const IMAGE_EXT_RE = /\.(jpe?g|png|gif|webp|bmp|svg)$/i;
+function isImageFile(name: string, url: string): boolean {
+  return IMAGE_EXT_RE.test(name) || IMAGE_EXT_RE.test(url);
+}
 
 export function ProjectDetailsView({ projectId }: { projectId: string }) {
-  const { project, isLoading, error, updateProject, deleteProject } = useProject(projectId);
-  const { tasks, isLoading: tasksLoading, error: tasksError, refresh: refreshTasks, createTask } = useTasks(projectId);
-  const people = usePeople();
-  const user = useUIStore((s) => s.user);
+  const { project, isLoading: projLoading, error: projError, refresh: reloadProject, updateProject, deleteProject, uploadFile } = useProject(projectId);
+  const { tasks, isLoading: tasksLoading, refresh: reloadTasks, refreshSilent, updateTaskStatus } = useTasks(projectId);
   const navigate = useUIStore((s) => s.navigate);
-  usePageTitle(project ? project.name : "Project", project ? `${project.name}: tasks, progress, and team in ProjectFlow.` : undefined);
 
-  const [about, setAbout] = useState<"description" | "activity">("description");
-  const [view, setView] = useState<"board" | "list" | "analytics">("board");
-  const [panel, setPanel] = useState<"task" | "members" | "cover" | null>(null);
-  const close = () => setPanel(null);
+  usePageTitle(
+    project ? project.name : "Project",
+    project ? `${project.name} — tasks, progress, and team in ProjectFlow.` : undefined
+  );
 
-  if (isLoading) return <div role="status" className="space-y-4"><span className="sr-only">Loading the project</span><Skeleton className="h-32 rounded-card" /><Skeleton className="h-48 rounded-card" /><Skeleton className="h-96 rounded-card" /></div>;
-  if (error || !project) return <div className="space-y-4"><BackLink to="projects">Projects</BackLink><Alert message={error ?? "This project could not be found."} /></div>;
+  const [users, setUsers] = useState<User[]>([]);
+  const [teams, setTeams] = useState<any[]>([]);
+  const [detailTab, setDetailTab] = useState<"charter" | "activity">("charter");
+  const [viewMode, setViewMode] = useState<"kanban" | "list" | "analytics">("kanban");
 
-  const canManage = canManageProject(user, project);
-  const done = tasks.filter((t) => t.status === "Done").length;
-  const progress = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
-  const stage = projectStage(project, tasks);
-  const health = tasksLoading ? null : projectHealth(project, tasks);
-  const logged = tasks.reduce((sum, t) => sum + t.timeLogs.reduce((a, l) => a + l.hours, 0), 0);
-  const estimated = tasks.reduce((sum, t) => sum + (t.estimatedHours ?? 0), 0);
-  const hasDates = !!project.startDate && !!project.endDate;
+  // Panel open states
+  const [isTaskPanel, setTaskPanel] = useState(false);
+  const [isFilePanel, setFilePanel] = useState(false);
+  const [isRosterPanel, setRosterPanel] = useState(false);
+  const [lightboxFile, setLightboxFile] = useState<{ url: string; name: string } | null>(null);
 
-  const update = async (change: Partial<Project>) => { try { await updateProject(change); notify("Project updated."); } catch (e) { notifyError(e); } };
-  const changeStage = async (next: ProjectStage) => {
-    const open = tasks.length - done;
-    if (next === "Completed" && open > 0 && !(await askToConfirm({ title: "Complete this project?", body: `${open === 1 ? "1 task is" : `${open} tasks are`} still open. ${open === 1 ? "It stays" : "They stay"} open, and you can change the stage back at any time.`, action: "Complete project" }))) return;
-    await update({ stage: next });
+  // ── Inline description editing ──
+  const [editingDesc, setEditingDesc] = useState(false);
+  const [descDraft, setDescDraft] = useState("");
+  const [descSaving, setDescSaving] = useState(false);
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [showAiPrompt, setShowAiPrompt] = useState(false);
+
+  // ── Inline cover image editing ──
+  const [editingCover, setEditingCover] = useState(false);
+  const [coverDraft, setCoverDraft] = useState("");
+  const [coverUploading, setCoverUploading] = useState(false);
+
+  // File form
+  const [fName, setFName] = useState("");
+  const [fUrl, setFUrl] = useState("");
+  const [fErr, setFErr] = useState<string | null>(null);
+  const [fBusy, setFBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
+  const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
+
+  // Roster / invite
+  const [invRole, setInvRole] = useState("DEVELOPER");
+  const [invTeam, setInvTeam] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [editRoles, setEditRoles] = useState<Record<string, string>>({});
+  const [editTeams, setEditTeams] = useState<Record<string, string>>({});
+  const [savingUser, setSavingUser] = useState<string | null>(null);
+
+  const loadRoster = async () => {
+    const [uRes, tRes] = await Promise.all([
+      apiFetch("/api/users"),
+      apiFetch("/api/teams"),
+    ]);
+    if (uRes.ok) {
+      const j = await uRes.json();
+      const allApproved = (j.data ?? j).filter((u: User) => u.status === "APPROVED");
+      setUsers(allApproved);
+    }
+    if (tRes.ok) setTeams(await tRes.json());
   };
-  const exportHours = async () => {
+
+  useEffect(() => { loadRoster(); }, [project?.members?.length]);
+
+  const handleBoardTaskUpdate = useCallback((taskId?: string, newStatus?: string) => {
+    if (taskId && newStatus) {
+      updateTaskStatus(taskId, newStatus);
+    } else {
+      refreshSilent();
+    }
+  }, [updateTaskStatus, refreshSilent]);
+
+  if (projLoading) return (
+    <Spinner size="md" className="py-24" />
+  );
+
+  if (projError || !project) return (
+    <div className="p-4 bg-red-50 border border-red-200 rounded-xl">
+      <p className="text-sm font-medium text-red-700 mb-1">Failed to load project</p>
+      <p className="text-sm text-red-600">{projError}</p>
+      <Button onClick={() => navigate("projects")} variant="outline" size="sm" className="mt-3">Back to projects</Button>
+    </div>
+  );
+
+  const completedTasks = tasks.filter((t) => t.status === "Done").length;
+  const progress = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
+  const derivedStatus = deriveProjectStatus(tasks);
+  const totalLogged = tasks.reduce((s, t) => s + t.timeLogs.reduce((a, l) => a + l.hours, 0), 0);
+  const totalEst = tasks.reduce((s, t) => s + (t.estimatedHours ?? 0), 0);
+
+  const exportCSV = () => {
+    apiFetch(`/api/projects/${projectId}/hours/export`)
+      .then((r) => r.blob())
+      .then((b) => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `project_${projectId}_hours.csv`; a.click(); });
+  };
+
+  const handleDelete = async () => {
+    if (!confirm("Delete this project? All tasks will be moved to trash.")) return;
+    try { await deleteProject(); navigate("projects"); } catch (e: any) { alert(e.message); }
+  };
+
+  // ── Inline title save ──
+  const handleSaveTitle = async (name: string) => {
+    await updateProject({ name });
+  };
+
+  // ── Inline date save ──
+  const handleSaveDates = async (start: string, end: string) => {
+    if (!start || !end) return;
+    await updateProject({ startDate: start, endDate: end });
+  };
+
+  // ── Description editing ──
+  const handleSaveDesc = async () => {
+    setDescSaving(true);
+    await updateProject({ richTextDescription: DOMPurify.sanitize(descDraft) });
+    setDescSaving(false);
+    setEditingDesc(false);
+  };
+
+  // ── AI description via Gemini ──
+  const handleAiGenerate = async () => {
+    if (!aiPrompt.trim()) return;
+    setAiGenerating(true);
     try {
-      const res = await apiFetch(`/api/projects/${projectId}/hours/export`);
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The hours could not be exported.");
-      const url = URL.createObjectURL(await res.blob());
-      Object.assign(document.createElement("a"), { href: url, download: `project_${projectId}_hours.csv` }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e) { notifyError(e); }
+      const text = await generateWithGemini(
+        `Write a professional project description for a software project management tool. 
+Project name: "${project.name}"
+Additional context: ${aiPrompt}
+Write 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Use plain text, no markdown.`
+      );
+      setDescDraft(text);
+      setShowAiPrompt(false);
+      setAiPrompt("");
+    } catch (e: any) {
+      alert("AI generation failed: " + e.message);
+    } finally {
+      setAiGenerating(false);
+    }
   };
-  const remove = async () => {
-    if (!(await askToConfirm({ title: "Move this project to the trash?", body: `"${project.name}" and its tasks can be restored from the trash for 15 days.`, action: "Move to trash" }))) return;
-    try { await deleteProject(); notify("Project moved to the trash."); navigate("projects"); } catch (e) { notifyError(e); }
+
+  // ── Cover image ──
+  const uploadCoverToCloudinary = async (file: File) => {
+    setCoverUploading(true);
+    try {
+      const data = await uploadFileToCloudinary(file);
+      setCoverDraft(data.url);
+    } catch (e: any) { alert(e.message); }
+    finally { setCoverUploading(false); }
   };
+
+  const handleSaveCover = async () => {
+    await updateProject({ coverImageUrl: coverDraft });
+    setEditingCover(false);
+    reloadProject();
+  };
+
+  const uploadToCloudinary = async (file: File) => {
+    setUploading(true);
+    setUploadErr(null);
+    setFName(file.name);
+    try {
+      const data = await uploadFileToCloudinary(file);
+      setFUrl(data.url);
+      if (data.simulated) setUploadErr("Simulation mode — placeholder URL set.");
+    } catch (e: any) { setUploadErr(e.message); }
+    finally { setUploading(false); }
+  };
+
+  const handleFileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fName.trim() || !fUrl.trim()) { setFErr("Name and URL are required."); return; }
+    setFBusy(true); setFErr(null);
+    try {
+      await uploadFile({ name: fName, url: fUrl });
+      setFilePanel(false); setFName(""); setFUrl("");
+    } catch (e: any) { setFErr(e.message); }
+    finally { setFBusy(false); }
+  };
+
+  const handleDeleteFile = async (fileId: string, fileName: string) => {
+    if (!confirm(`Remove "${fileName}" from this project?`)) return;
+    setDeletingFileId(fileId);
+    try {
+      const res = await apiFetch(`/api/files/${fileId}?projectId=${projectId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({} as { error?: string }));
+        throw new Error(data.error || `Failed to delete file (${res.status}).`);
+      }
+      await reloadProject();
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setDeletingFileId(null);
+    }
+  };
+
+  const addToProject = async (uid: string) => {
+    if (project.members.includes(uid)) return;
+    await apiFetch(`/api/projects/${projectId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ members: [...project.members, uid] }) });
+    reloadProject(); loadRoster();
+  };
+
+  const removeFromProject = async (uid: string) => {
+    await apiFetch(`/api/projects/${projectId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ members: project.members.filter((id) => id !== uid) }) });
+    reloadProject(); loadRoster();
+  };
+
+  const saveUserDetails = async (uid: string, current: User) => {
+    setSavingUser(uid);
+    await apiFetch(`/api/users/${uid}/details`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: editRoles[uid] ?? current.role, teamId: editTeams[uid] ?? current.teamId ?? "none" }),
+    });
+    loadRoster();
+    setSavingUser(null);
+  };
+
+  const inviteUrl = `${window.location.origin}/#/register?invite=true&role=${invRole}${invTeam ? `&teamId=${invTeam}` : ""}`;
+  const copyInvite = () => { navigator.clipboard.writeText(inviteUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); };
 
   return (
     <div className="space-y-4">
-      <BackLink to="projects">Projects</BackLink>
+      <button onClick={() => navigate("projects")} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-[#111111] transition-colors">
+        <ArrowLeft className="w-4 h-4" /> Back to projects
+      </button>
 
-      <Card>
-        <div className="flex flex-col gap-5 md:flex-row">
-          {project.coverImageUrl && (
-            <div className="relative shrink-0 md:w-56">
-              <ProjectCover url={project.coverImageUrl} size={600} className="h-36 w-full rounded-tile" />
-              {canManage && <IconButton icon={ImageIcon} label="Change cover image" onClick={() => setPanel("cover")} className="absolute right-2 bottom-2 bg-surface hover:bg-surface-muted" />}
+      {/* Cover hero — everything inline-editable */}
+      <div className="bg-white border border-[#E8E8E8] rounded-xl overflow-hidden">
+        <div className="relative h-40 md:h-52 bg-[#111111] group">
+          {editingCover ? (
+            <div className="absolute inset-0 z-10 bg-black/80 flex flex-col items-center justify-center gap-3 p-4">
+              <p className="text-white text-sm font-medium">Update cover image</p>
+              <Dropzone
+                onFile={uploadCoverToCloudinary}
+                accept="image/*"
+                className="border-white/40 hover:border-white/70 text-white max-w-xs p-4"
+              >
+                {coverUploading ? <p className="text-white/70 text-sm animate-pulse">Uploading…</p> :
+                  coverDraft ? <p className="text-green-400 text-sm font-medium">Image ready ✓</p> :
+                    <p className="text-white/60 text-sm">Drop or click to upload</p>}
+              </Dropzone>
+              <Input
+                value={coverDraft}
+                onChange={(e) => setCoverDraft(e.target.value)}
+                placeholder="Or paste image URL…"
+                className="max-w-xs text-sm"
+              />
+              <div className="flex gap-2">
+                <Button size="sm" variant="primary" onClick={handleSaveCover} disabled={!coverDraft}>Save</Button>
+                <Button size="sm" variant="outline" className="bg-white/10 border-white/30 text-white hover:bg-white/20" onClick={() => setEditingCover(false)}>Cancel</Button>
+              </div>
             </div>
+          ) : null}
+
+          <img
+            src={project.coverImageUrl || "https://images.unsplash.com/photo-1507537297725-24a1c029d3ca?w=800&q=70"}
+            alt={project.name}
+            className="w-full h-full object-cover opacity-60"
+          />
+          <div className="absolute inset-0 bg-linear-to-t from-black/80 via-black/20 to-transparent" />
+
+          {/* Edit cover button — top right */}
+          {!editingCover && (
+            <button
+              onClick={() => { setCoverDraft(project.coverImageUrl || ""); setEditingCover(true); }}
+              className="absolute top-3 right-3 flex items-center gap-1.5 px-2.5 py-1.5 bg-black/40 hover:bg-black/60 text-white text-xs rounded-lg backdrop-blur-sm transition-colors opacity-0 group-hover:opacity-100"
+            >
+              <ImageIcon className="w-3 h-3" /> Change cover
+            </button>
           )}
-          <div className="min-w-0 flex-1 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex flex-wrap gap-1"><StatusBadge status={stage} /><PriorityBadge priority={project.priority} />{health && <StatusBadge status={health.label} />}</span>
-              {canManage && <span className="flex items-center gap-1">{!project.coverImageUrl && <IconButton icon={ImageIcon} label="Add cover image" onClick={() => setPanel("cover")} />}<Button variant="outline" size="sm" onClick={exportHours}><FileSpreadsheet className="size-3.5" aria-hidden="true" />Export hours</Button><IconButton icon={Trash2} label="Move project to trash" danger onClick={remove} /></span>}
+
+          <div className="absolute bottom-4 left-5 right-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="flex-1 min-w-0">
+              <div className="mb-2 max-w-55">
+                <DateRangePicker
+                  value={{ start: project.startDate, end: project.endDate }}
+                  onChange={({ start, end }) => handleSaveDates(start, end)}
+                />
+              </div>
+
+              {/* Inline-editable title */}
+              <InlineEditText
+                value={project.name}
+                onSave={handleSaveTitle}
+                as="h2"
+                variant="hero"
+                className="text-white"
+                inputClassName="text-xl font-semibold text-white"
+              />
             </div>
-            {canManage ? <InlineEditText label="project name" value={project.name} onSave={(name) => updateProject({ name })} /> : <h1 className="text-xl font-semibold break-words">{project.name}</h1>}
-            {canManage
-              ? <div className="flex flex-wrap gap-3"><Select aria-label="Project stage" className="w-full sm:w-40" value={stage} onChange={(e) => changeStage(e.target.value as ProjectStage)}>{PROJECT_STAGES.map((s) => <option key={s}>{s}</option>)}</Select><div className="w-full sm:w-72"><DateRangePicker label="Project dates" value={{ start: project.startDate ?? "", end: project.endDate ?? "" }} onChange={({ start, end }) => update({ startDate: start, endDate: end })} /></div></div>
-              : <p className="flex items-center gap-1.5 text-xs font-medium text-muted"><Calendar className="size-3.5" aria-hidden="true" />{hasDates ? `${formatDay(project.startDate)} – ${formatDay(project.endDate)}` : "No dates set"}</p>}
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                className={`flex items-center gap-1.5 text-xs font-medium rounded-lg px-2.5 py-1 border ${derivedStatus === "Done"
+                  ? "bg-emerald-500/20 border-emerald-300/40 text-emerald-50"
+                  : "bg-white/10 border-white/20 text-white"
+                  }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${derivedStatus === "Done" ? "bg-emerald-300" : "bg-[#5B8DEF] motion-safe:animate-pulse"}`} />
+                {derivedStatus}
+              </span>
+              <Button onClick={exportCSV} variant="outline" size="sm" className="bg-white/10 border-white/20 text-white hover:bg-white/20">
+                <FileSpreadsheet className="w-3.5 h-3.5" /> Export CSV
+              </Button>
+              <button onClick={handleDelete} className="p-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors" title="Delete project">
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
-        <dl className="mt-5 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-tile bg-surface-muted p-4">
-            <dt className="flex items-center gap-2 text-xs font-medium text-muted"><TrendingUp className="size-3.5 text-primary" aria-hidden="true" />Progress</dt>
-            <dd className="mt-1 space-y-2"><p><strong className="text-lg font-semibold">{progress}%</strong> <span className="text-xs font-medium text-muted">{done} of {tasks.length} tasks</span></p><Progress value={progress} label="Tasks done" />{health && <p className="text-xs font-medium text-muted">{health.reason}</p>}{stage === "Completed" && project.completedAt && <p className="text-xs font-medium text-muted">Completed {formatDay(project.completedAt)}</p>}</dd>
-          </div>
-          <div className="rounded-tile bg-surface-muted p-4">
-            <dt className="flex items-center gap-2 text-xs font-medium text-muted"><Clock className="size-3.5 text-primary" aria-hidden="true" />Time logged</dt>
-            <dd className="mt-1"><strong className="text-lg font-semibold">{formatHours(logged)}</strong> <span className="text-xs font-medium text-muted">of {formatHours(estimated)} estimated</span></dd>
-          </div>
-          <div className="rounded-tile bg-surface-muted p-4">
-            <dt className="flex items-center gap-2 text-xs font-medium text-muted"><Users className="size-3.5 text-primary" aria-hidden="true" />Members</dt>
-            <dd className="mt-1 flex items-center justify-between gap-2"><AvatarGroup people={project.members.map((id) => ({ name: people.users.find((u) => u.id === id)?.name ?? "Former member" }))} empty="No members" /><Button variant="outline" size="sm" onClick={() => setPanel("members")}>{canManage ? "Manage" : "View"}</Button></dd>
-          </div>
-        </dl>
-      </Card>
 
-      <Card icon={FolderKanban} title="Tasks" note={<><Tabs label="Show tasks as" value={view} onChange={setView} tabs={[{ value: "board", label: "Board" }, { value: "list", label: "List" }, { value: "analytics", label: "Analytics" }]} /><Button onClick={() => setPanel("task")}><Plus className="size-4" aria-hidden="true" />New task</Button></>}>
-        {tasksLoading ? <SkeletonRows rows={4} /> : tasksError ? <Alert message={tasksError} />
-          : view === "analytics" ? <ProjectSprintAnalytics tasks={tasks} users={people.users} project={project} />
-          : <KanbanBoard key={view} tasks={tasks} users={people.users} teams={people.teams} onTaskUpdated={refreshTasks} asRows={view === "list"} />}
-      </Card>
-
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        <Card icon={about === "description" ? FileText : Activity} title={about === "description" ? "Description" : "Activity"} note={<Tabs label="About this project" value={about} onChange={setAbout} tabs={[{ value: "description", label: "Description" }, { value: "activity", label: "Activity" }]} />} className="lg:col-span-2">
-          {about === "activity" ? <ActivityStream projectId={projectId} /> : (
-            <DescriptionEditor key={projectId} value={project.richTextDescription} canEdit={canManage} projectId={projectId} onSave={(text) => updateProject({ richTextDescription: DOMPurify.sanitize(text) })} aiPrompt={(notes) => `Write a professional project description for a software project management tool.\nProject name: "${project.name}"\nAdditional context: ${notes || "none"}\nWrite 2-3 clear paragraphs covering objectives, scope, and expected outcomes. Use plain text, no markdown.`} />
-          )}
-        </Card>
-        <ProjectFiles project={project} canEdit={canManage} />
+        {/* Stats bar */}
+        <div className="grid grid-cols-3 divide-x divide-[#E8E8E8] text-sm">
+          <div className="px-4 py-3 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-slate-500 text-xs"><TrendingUp className="w-3.5 h-3.5" />Progress</span>
+            <div className="flex items-center gap-2">
+              <div className="w-16 h-1.5 bg-[#EEEEEE] rounded-full">
+                <div className="h-full bg-[#0038BC] rounded-full transition-all" style={{ width: `${progress}%` }} />
+              </div>
+              <span className="text-sm font-medium text-[#111111]">{progress}%</span>
+            </div>
+          </div>
+          <div className="px-4 py-3 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-slate-500 text-xs"><Clock className="w-3.5 h-3.5" />Hours</span>
+            <span className="text-sm font-medium text-[#111111]">{totalLogged}h / {totalEst}h</span>
+          </div>
+          <div className="px-4 py-3 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-slate-500 text-xs"><Users className="w-3.5 h-3.5" />Members</span>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-medium text-[#111111]">{project.members?.length ?? 0}</span>
+              <button onClick={() => setRosterPanel(true)} className="p-1 bg-primary-light text-[#0038BC] hover:bg-[#0038BC] hover:text-white rounded transition-colors">
+                <Settings className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <SlidePanel isOpen={panel === "task"} onClose={close} title="New task" description={project.name} size="lg">
-        {panel === "task" && <TaskForm defaultDueDate={today()} fixedProjectId={projectId} showAssigneesAndDependencies users={people.active} teams={people.teams} recentAssigneeIds={project.recentAssignees} onCancel={close} onSubmit={async (payload) => { await createTask(payload); close(); notify("Task created."); }} />}
-      </SlidePanel>
-      <SlidePanel isOpen={panel === "members"} onClose={close} title="Members" description={project.name} size="xl">
-        {panel === "members" && <ProjectMembers project={project} people={people} canManage={canManage} />}
-      </SlidePanel>
-      <SlidePanel isOpen={panel === "cover"} onClose={close} title="Cover image" size="md">
-        {panel === "cover" && <CoverForm url={project.coverImageUrl ?? ""} onCancel={close} onSave={async (coverImageUrl) => { await update({ coverImageUrl }); close(); }} />}
-      </SlidePanel>
-    </div>
-  );
-}
+      {/* Description + Files */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 bg-white border border-[#E8E8E8] rounded-xl overflow-hidden">
+          <div className="flex border-b border-[#E8E8E8]">
+            {(["charter", "activity"] as const).map((t) => (
+              <button key={t} onClick={() => setDetailTab(t)}
+                className={`px-4 py-2.5 text-sm border-b-2 transition-colors ${detailTab === t ? "border-[#0038BC] text-[#0038BC] font-medium" : "border-transparent text-slate-500 hover:text-[#111111]"}`}>
+                {t === "charter" ? "Description" : "Activity"}
+              </button>
+            ))}
+          </div>
+          <div className="p-4">
+            {detailTab === "charter" ? (
+              <div>
+                {!editingDesc ? (
+                  <div className="group">
+                    <div className="flex items-center justify-between mb-3">
+                      <p className="text-xs text-slate-500 font-medium uppercase tracking-wide">Project description</p>
+                      <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button
+                          onClick={() => { setDescDraft(project.richTextDescription || ""); setEditingDesc(true); }}
+                          className="flex items-center gap-1 text-xs text-slate-500 hover:text-[#0038BC] hover:bg-primary-light px-2 py-1 rounded-lg transition-colors"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                      </div>
+                    </div>
+                    {project.richTextDescription ? (
+                      <div
+                        className="prose prose-sm max-w-none text-slate-600"
+                        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(renderMarkdownToHtml(project.richTextDescription)) }}
+                      />
+                    ) : (
+                      <button
+                        onClick={() => { setDescDraft(""); setEditingDesc(true); }}
+                        className="w-full py-8 border-2 border-dashed border-[#E8E8E8] rounded-xl text-sm text-[#A0A0A0] hover:border-[#0038BC] hover:text-[#0038BC] transition-colors"
+                      >
+                        + Add project description
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium text-[#111111]">Edit description</p>
+                      <button
+                        onClick={() => setShowAiPrompt(!showAiPrompt)}
+                        className="flex items-center gap-1.5 text-xs text-[#EF8F00] hover:text-accent-hover font-medium px-2 py-1 bg-accent-light hover:bg-[#fde8b0] rounded-lg transition-colors"
+                      >
+                        <Sparkles className="w-3 h-3" /> AI Generate
+                      </button>
+                    </div>
 
-function CoverForm({ url, onSave, onCancel }: { url: string; onSave: (url: string) => Promise<void>; onCancel: () => void }) {
-  const [draft, setDraft] = useState(url);
-  const [busy, setBusy] = useState(false);
-  return (
-    <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onSave(draft.trim()); setBusy(false); }}>
-      <CoverField value={draft} onChange={setDraft} />
-      <FormActions><Button type="button" variant="outline" onClick={onCancel}>Cancel</Button><Button type="submit" isLoading={busy}>Save</Button></FormActions>
-    </form>
+                    {showAiPrompt && (
+                      <div className="p-3 bg-accent-light border border-[#EF8F00]/20 rounded-xl space-y-2">
+                        <p className="text-xs font-medium text-[#9a5b00]">Describe what you want AI to write:</p>
+                        <textarea
+                          rows={2}
+                          value={aiPrompt}
+                          onChange={(e) => setAiPrompt(e.target.value)}
+                          placeholder="e.g. A cloud migration project for Q4, moving 3 services to AWS with zero downtime…"
+                          className="w-full px-3 py-2 bg-white border border-[#EF8F00]/30 rounded-lg text-sm focus:outline-none focus:border-[#EF8F00] resize-none"
+                        />
+                        <div className="flex gap-2 justify-end">
+                          <Button size="sm" variant="outline" onClick={() => setShowAiPrompt(false)}>Cancel</Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            isLoading={aiGenerating}
+                            onClick={handleAiGenerate}
+                          >
+                            <Sparkles className="w-3 h-3" /> Generate
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    <MarkdownEditor
+                      value={descDraft}
+                      onChange={setDescDraft}
+                      projectId={projectId}
+                      placeholder="Describe the project goals and scope…"
+                    />
+                    <div className="flex gap-2 pt-1">
+                      <Button size="sm" variant="primary" isLoading={descSaving} onClick={handleSaveDesc}>
+                        <Save className="w-3.5 h-3.5" /> Save description
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setEditingDesc(false)}>Cancel</Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <ActivityStream projectId={projectId} />
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E8E8E8] rounded-xl">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-[#E8E8E8]">
+            <span className="flex items-center gap-1.5 text-sm text-[#111111]">
+              <Paperclip className="w-3.5 h-3.5 text-slate-500" /> Files
+            </span>
+            <button onClick={() => setFilePanel(true)} className="text-xs text-[#0038BC] hover:underline">+ Add</button>
+          </div>
+          <div className="p-3 space-y-2 max-h-64 overflow-y-auto">
+            {(project.files ?? []).length > 0 ? project.files.map((f) => (
+              <div key={f.id} className="flex items-center justify-between p-2.5 bg-[#F7F8FA] border border-[#E8E8E8] rounded-lg">
+                <div className="min-w-0 pr-2">
+                  <p className="text-sm text-[#111111] truncate">{f.name}</p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  {isImageFile(f.name, f.url) ? (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxFile({ url: f.url, name: f.name })}
+                      className="flex items-center gap-1 text-xs text-[#0038BC] hover:underline"
+                    >
+                      <ImageIcon className="w-3 h-3" /> Preview
+                    </button>
+                  ) : (
+                    <a href={f.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-[#0038BC] hover:underline">
+                      <Download className="w-3 h-3" /> Open
+                    </a>
+                  )}
+                  <button
+                    onClick={() => handleDeleteFile(f.id, f.name)}
+                    disabled={deletingFileId === f.id}
+                    className="p-1 text-[#A0A0A0] hover:text-red-600 hover:bg-red-50 rounded transition-colors disabled:opacity-50"
+                    title="Delete file"
+                  >
+                    {deletingFileId === f.id
+                      ? <div className="w-3 h-3 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+                      : <Trash2 className="w-3 h-3" />}
+                  </button>
+                </div>
+              </div>
+            )) : (
+              <EmptyState icon={Paperclip} title="No files yet" className="py-8" />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Task Board */}
+      <div className="bg-white border border-[#E8E8E8] rounded-xl overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 border-b border-[#E8E8E8]">
+          <div>
+            <p className="text-sm font-medium text-[#111111]">Task board</p>
+            <p className="text-xs text-slate-500 mt-0.5">{tasks.length} tasks total</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex bg-[#F4F4F4] p-0.5 rounded-lg text-xs">
+              {(["kanban", "list", "analytics"] as const).map((v) => (
+                <button key={v} onClick={() => setViewMode(v)}
+                  className={`px-3 py-1.5 rounded-md capitalize transition-colors ${viewMode === v ? "bg-white text-[#111111] shadow-sm font-medium" : "text-slate-500"}`}>
+                  {v === "kanban" ? "Board" : v === "list" ? "List" : "Analytics"}
+                </button>
+              ))}
+            </div>
+            <Button onClick={() => setTaskPanel(true)} variant="primary" size="sm">
+              <Plus className="w-3.5 h-3.5" /> New task
+            </Button>
+          </div>
+        </div>
+        <div className="p-4">
+          {tasksLoading && tasks.length === 0 ? (
+            <div className="flex justify-center py-12">
+              <div className="w-6 h-6 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : (
+            <>
+              {viewMode === "kanban" && (
+                <KanbanBoard
+                  tasks={tasks}
+                  users={users}
+                  onTaskUpdated={handleBoardTaskUpdate}
+                />
+              )}
+              {viewMode === "list" && <TaskListBoard tasks={tasks} users={users} onTaskUpdated={handleBoardTaskUpdate} />}
+              {viewMode === "analytics" && <ProjectSprintAnalytics tasks={tasks} users={users} project={project} />}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* ── Slide panels ── */}
+
+      {/* New task panel */}
+      <SlidePanel isOpen={isTaskPanel} onClose={() => setTaskPanel(false)} title="New task" description={`Project: ${project.name}`} size="lg">
+        <TaskForm
+          fixedProjectId={projectId}
+          showAssigneesAndDependencies
+          users={users}
+          teams={teams}
+          recentAssigneeIds={project.recentAssignees}
+          onCancel={() => setTaskPanel(false)}
+          onSubmit={async (payload) => {
+            const res = await fetch("/api/tasks", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
+            setTaskPanel(false);
+            reloadTasks();
+          }}
+        />
+      </SlidePanel>
+
+      {/* Add file panel */}
+      <SlidePanel isOpen={isFilePanel} onClose={() => setFilePanel(false)} title="Add file" description="Attach a document or link to this project." size="md">
+        <form onSubmit={handleFileSubmit} className="space-y-4">
+          <Alert type="error" message={fErr} />
+          <Dropzone onFile={uploadToCloudinary} className="rounded-lg p-6">
+            <div className="flex flex-col items-center">
+              <Paperclip className="w-6 h-6 text-[#A0A0A0] mb-2" />
+              {uploading ? <p className="text-sm text-slate-500 animate-pulse">Uploading…</p> : fUrl ? <p className="text-sm text-green-600 font-medium">File uploaded ✓</p> : <p className="text-sm text-slate-500">Drop or click to upload</p>}
+              {uploadErr && <p className="text-xs text-[#EF8F00] mt-1">{uploadErr}</p>}
+            </div>
+          </Dropzone>
+          <Input label="File name" value={fName} onChange={(e) => setFName(e.target.value)} required />
+          <Input label="File URL" value={fUrl} onChange={(e) => setFUrl(e.target.value)} placeholder="https://…" required />
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#E8E8E8]">
+            <Button type="button" variant="outline" onClick={() => setFilePanel(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" isLoading={fBusy}>Save file</Button>
+          </div>
+        </form>
+      </SlidePanel>
+
+      {/* Team roster panel */}
+      <SlidePanel isOpen={isRosterPanel} onClose={() => setRosterPanel(false)} title="Team management" description={`Manage members for ${project.name}`} size="xl">
+        <div className="space-y-5">
+          <div className="p-4 bg-[#F7F8FA] border border-[#E8E8E8] rounded-xl space-y-3">
+            <div className="flex items-center gap-2">
+              <Link className="w-3.5 h-3.5 text-[#0038BC]" />
+              <p className="text-sm font-medium text-[#111111]">Invite link</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Role</label>
+                <Select value={invRole} onChange={(e) => setInvRole(e.target.value)}>
+                  {["PROJECT_MANAGER", "TEAM_LEAD", "DEVELOPER", "DESIGNER", "SENIOR", "JUNIOR"].map((r) => <option key={r} value={r}>{r}</option>)}
+                </Select>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Team</label>
+                <Select value={invTeam} onChange={(e) => setInvTeam(e.target.value)}>
+                  <option value="">No team</option>
+                  {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </Select>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 bg-white border border-[#E8E8E8] rounded-lg px-3 py-2">
+              <span className="text-xs text-slate-500 truncate flex-1 font-mono">{inviteUrl}</span>
+              <button onClick={copyInvite} className="flex items-center gap-1 text-xs text-[#0038BC] font-medium shrink-0 hover:underline">
+                {copied ? <><Check className="w-3 h-3" />Copied</> : <><Copy className="w-3 h-3" />Copy</>}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-sm font-medium text-[#111111] mb-2">Current members ({project.members?.length ?? 0})</p>
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {users.filter((u) => project.members?.includes(u.id)).map((u) => (
+                <div key={u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 border border-[#E8E8E8] rounded-lg bg-white">
+                  <div>
+                    <p className="text-sm text-[#111111] font-medium">{u.name}</p>
+                    <p className="text-xs text-slate-500">@{u.username}</p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Select value={editRoles[u.id] ?? u.role} onChange={(e) => setEditRoles((p) => ({ ...p, [u.id]: e.target.value }))} className="px-2 py-1 text-xs">
+                      {["PROJECT_MANAGER", "TEAM_LEAD", "DEVELOPER", "DESIGNER", "SENIOR", "JUNIOR"].map((r) => <option key={r}>{r}</option>)}
+                    </Select>
+                    <Select value={editTeams[u.id] ?? (u.teamId ?? "none")} onChange={(e) => setEditTeams((p) => ({ ...p, [u.id]: e.target.value }))} className="px-2 py-1 text-xs">
+                      <option value="none">No team</option>
+                      {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </Select>
+                    <Button size="sm" variant="outline" isLoading={savingUser === u.id} onClick={() => saveUserDetails(u.id, u)}>Save</Button>
+                    <button onClick={() => removeFromProject(u.id)} className="p-1.5 text-red-500 hover:bg-red-50 rounded transition-colors">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {users.filter((u) => project.members?.includes(u.id)).length === 0 && (
+                <p className="text-sm text-[#A0A0A0] text-center py-4">No members yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-sm font-medium text-[#111111] mb-2">Add members</p>
+            <div className="max-h-40 overflow-y-auto border border-[#E8E8E8] rounded-lg p-2 grid grid-cols-1 gap-1.5 bg-[#F7F8FA]">
+              {users.filter((u) => !project.members?.includes(u.id)).map((u) => (
+                <div key={u.id} className="flex items-center justify-between p-2 bg-white border border-[#E8E8E8] rounded-lg">
+                  <div>
+                    <p className="text-sm text-[#111111] font-medium">{u.name}</p>
+                    <p className="text-xs text-slate-500">@{u.username}</p>
+                  </div>
+                  <button onClick={() => addToProject(u.id)} className="text-xs text-[#0038BC] hover:underline font-medium">+ Add</button>
+                </div>
+              ))}
+              {users.filter((u) => !project.members?.includes(u.id)).length === 0 && (
+                <p className="text-xs text-[#A0A0A0] text-center py-2">All users already added.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      </SlidePanel>
+
+      {/* Image lightbox */}
+      {lightboxFile && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxFile(null)}
+        >
+          <button
+            onClick={() => setLightboxFile(null)}
+            className="absolute top-4 right-4 p-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors"
+            aria-label="Close preview"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div className="max-w-4xl max-h-[85vh] flex flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
+            <img
+              src={lightboxFile.url}
+              alt={lightboxFile.name}
+              className="max-w-full max-h-[75vh] object-contain rounded-lg shadow-2xl"
+            />
+            <div className="flex items-center gap-3">
+              <p className="text-sm text-white/80 truncate max-w-xs">{lightboxFile.name}</p>
+              <a
+                href={lightboxFile.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 text-xs text-white bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg transition-colors"
+              >
+                <Download className="w-3 h-3" /> Open original
+              </a>
+            </div>
+          </div>
+        </div>
+      )
+      }
+
+    </div >
   );
 }

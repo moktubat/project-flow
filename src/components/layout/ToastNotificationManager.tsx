@@ -1,9 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { Notification } from "../../types/index.js";
-import { Bell, X } from "lucide-react";
-import { Button, IconButton } from "../ui/Button.js";
-import { IconChip } from "../ui/Card.js";
+import { Bell, X, ArrowRight } from "lucide-react";
 import { apiFetch } from "@/src/lib/api.js";
 
 export function ToastNotificationManager() {
@@ -50,14 +48,23 @@ export function ToastNotificationManager() {
   if (!activeToast) return null;
 
   return (
-    <div role="status" className="fixed inset-x-4 bottom-4 z-[60] animate-rise rounded-card bg-surface p-4 shadow-float sm:left-auto sm:w-80">
-      <div className="flex items-center gap-2">
-        <IconChip icon={Bell} />
-        <p className="flex-1 text-sm font-semibold">New notification</p>
-        <IconButton icon={X} label="Dismiss" onClick={() => setActiveToast(null)} className="-my-2 -mr-2" />
+    <div className="fixed bottom-5 right-5 z-50 w-80 bg-white border border-[#E8E8E8] rounded-xl shadow-lg overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2.5 bg-[#0038BC]">
+        <div className="flex items-center gap-2 text-white text-xs font-medium">
+          <Bell className="w-3.5 h-3.5" />
+          <span>New notification</span>
+        </div>
+        <button onClick={() => setActiveToast(null)} className="text-white/70 hover:text-white">
+          <X className="w-4 h-4" />
+        </button>
       </div>
-      <p className="mt-2 line-clamp-3 text-sm">{activeToast.message}</p>
-      <Button variant="outline" size="sm" onClick={handleClick} className="mt-3">{activeToast.relatedProjectId ? "Open project" : "View"}</Button>
+      <div onClick={handleClick} className="px-4 py-3 cursor-pointer hover:bg-[#F7F8FA] transition-colors">
+        <p className="text-sm text-[#111111] line-clamp-2">{activeToast.message}</p>
+        <span className="inline-flex items-center gap-1 text-xs text-[#0038BC] mt-1.5 font-medium">
+          View <ArrowRight className="w-3 h-3" />
+        </span>
+      </div>
+      <div className="h-0.5 bg-[#EF8F00] animate-pulse" />
     </div>
   );
 }

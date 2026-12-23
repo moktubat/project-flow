@@ -1,161 +1,592 @@
-import React, { useMemo, useState } from "react";
-import { Calendar, FolderKanban, Plus, Search } from "lucide-react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useProjects } from "../../hooks/useProjects.js";
-import { useTasks } from "../../hooks/useTasks.js";
-import { usePeople } from "../../hooks/usePeople.js";
 import { useUIStore } from "../../store/ui-store.js";
-import { notify } from "../../store/feedback-store.js";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
-import { useApiQuery } from "../../lib/query-hooks.js";
-import { projectHealth, projectStage } from "../../lib/project-status.js";
-import { formatDay } from "../../lib/format.js";
-import { Project, PROJECT_STAGES, ProjectStage, Task } from "../../types/index.js";
-import { AssigneePicker } from "../AssigneePicker.js";
-import { MarkdownEditor } from "../editor/MarkdownEditor.js";
-import { CoverField, ProjectCover } from "../project/ProjectCover.js";
-import { PRIORITY_OPTS } from "../task/TaskForm.js";
-import { Alert } from "../ui/Alert.js";
-import { AvatarGroup } from "../ui/Avatar.js";
-import { PriorityBadge, StatusBadge } from "../ui/Badge.js";
 import { Button } from "../ui/Button.js";
-import { PageHeader } from "../ui/Card.js";
-import { DateRangePicker } from "../ui/DateRangePicker.js";
-import { EmptyState } from "../ui/EmptyState.js";
-import { Field } from "../ui/Field.js";
 import { Input } from "../ui/Input.js";
-import { Progress } from "../ui/Progress.js";
+import { SlidePanel } from "../ui/SlidePanel.js";
+import { MarkdownEditor } from "../editor/MarkdownEditor.js";
+import { Project, User, UserStatus, Task } from "../../types/index.js";
+import {
+  FolderKanban, Plus, Calendar, AlertCircle, Search, X,
+  ArrowUpRight, CheckCircle2, ImageIcon, Check,
+} from "lucide-react";
+import { deriveProjectStatus, DerivedProjectStatus } from "../../lib/project-status.js";
+import { AssigneePicker } from "../AssigneePicker.js";
+import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
+import { apiFetch } from "@/src/lib/api.js";
+import { cloudinaryThumb } from "@/src/lib/cloudinary-thumb.js";
+import { Alert } from "../ui/Alert.js";
 import { Select } from "../ui/Select.js";
-import { FormActions, SlidePanel } from "../ui/SlidePanel.js";
-import { Skeleton } from "../ui/Spinner.js";
-import { Tabs } from "../ui/Tabs.js";
+import { Dropzone } from "../ui/Dropzone.js";
 
-type Filter = "All" | ProjectStage;
-/** The words of a description without its formatting. */
-const plainText = (text = "") => text.replace(/<[^>]*>/g, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^- /gm, "").replace(/[*`#]/g, "").trim();
+const FALLBACK_COVER =
+  "https://images.unsplash.com/photo-1507537297725-24a1c029d3ca?auto=format&fit=crop&q=80&w=600";
 
-export function ProjectsView() {
-  usePageTitle("Projects", "Manage all your projects, deadlines, and teams in ProjectFlow.");
-  const { projects, isLoading, error } = useProjects();
-  const { tasks } = useTasks();
-  const { users } = usePeople();
-  const [isPanelOpen, setIsPanelOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("All");
+const STATUS_META: Record<DerivedProjectStatus, { dot: string; glass: string; ring: string }> = {
+  Ongoing: { dot: "bg-[#5B8DEF]", glass: "bg-[#0038BC]/30 border-[#5B8DEF]/40", ring: "#0038BC" },
+  Done: { dot: "bg-emerald-400", glass: "bg-emerald-500/30 border-emerald-300/40", ring: "#16a34a" },
+};
 
-  const rows = useMemo(() => {
-    const byProject = new Map<string, Task[]>();
-    for (const t of tasks) byProject.set(t.projectId, [...(byProject.get(t.projectId) ?? []), t]);
-    return projects.map((project) => {
-      const own = byProject.get(project.id) ?? [];
-      return { project, total: own.length, done: own.filter((t) => t.status === "Done").length, stage: projectStage(project, own), health: projectHealth(project, own) };
-    });
-  }, [projects, tasks]);
-  const words = query.trim().toLowerCase();
-  const found = rows.filter((r) => (filter === "All" || r.stage === filter) && `${r.project.name} ${plainText(r.project.richTextDescription)}`.toLowerCase().includes(words));
-  const clear = () => { setQuery(""); setFilter("All"); };
+const PRIORITY_META: Record<Project["priority"], { glass: string }> = {
+  Low: { glass: "bg-white/10 border-white/20" },
+  Medium: { glass: "bg-[#EF8F00]/25 border-[#FFCF85]/35" },
+  High: { glass: "bg-orange-500/30 border-orange-300/40" },
+  Critical: { glass: "bg-red-500/35 border-red-300/45" },
+};
+
+const STATUS_FILTERS = ["All", "Ongoing", "Done"] as const;
+
+// ─── Animated radial progress, used on each card ─────────────────────────────
+function ProgressRing({ value, color, size = 34 }: { value: number; color: string; size?: number }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  const stroke = 3.5;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const offset = c - ((mounted ? value : 0) / 100) * c;
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Projects" note="Plans, deadlines and the people working on them">
-        <Button onClick={() => setIsPanelOpen(true)}><Plus className="size-4" aria-hidden="true" />New project</Button>
-      </PageHeader>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs label="Show projects" value={filter} onChange={setFilter} tabs={(["All", ...PROJECT_STAGES] as const).map((f) => ({ value: f, label: f, count: f === "All" ? rows.length : rows.filter((r) => r.stage === f).length }))} />
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-          <input type="search" aria-label="Search projects" placeholder="Search projects" value={query} onChange={(e) => setQuery(e.target.value)} className="field pl-9" />
-        </div>
-      </div>
-
-      {isLoading ? (
-        <div role="status" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"><span className="sr-only">Loading projects</span>{[1, 2, 3, 4, 5, 6].map((n) => <Skeleton key={n} className="h-56 rounded-card" />)}</div>
-      ) : error ? <Alert message={error} /> : found.length === 0 ? (
-        <div className="rounded-card bg-surface">
-          {projects.length === 0
-            ? <EmptyState icon={FolderKanban} title="No projects yet" subtitle="Create your first project to plan tasks, dates and people." />
-            : <EmptyState icon={Search} title="No projects match" subtitle="Try another word or clear the filters." action={<Button variant="outline" onClick={clear}>Clear filters</Button>} />}
-        </div>
-      ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {found.map(({ project: p, total, done, stage, health }) => {
-            const pct = total ? Math.round((done / total) * 100) : 0;
-            return (
-              <li key={p.id}>
-                <a href={`#/projects/${p.id}`} className="group flex h-full flex-col rounded-card bg-surface p-5 transition-shadow duration-150 hover:shadow-float">
-                  {p.coverImageUrl && <ProjectCover url={p.coverImageUrl} size={480} className="mb-4 h-32 rounded-tile" />}
-                  <span className="mb-2 flex flex-wrap gap-1"><StatusBadge status={stage} /><PriorityBadge priority={p.priority} />{health && <StatusBadge status={health.label} />}</span>
-                  <h2 className="line-clamp-2 text-base font-semibold break-words group-hover:text-primary-700">{p.name}</h2>
-                  <p className="mt-1 mb-4 line-clamp-2 text-xs font-medium text-muted">{plainText(p.richTextDescription) || "No description"}</p>
-                  <div className="mt-auto space-y-4">
-                    <div>
-                      <p className="mb-1.5 flex justify-between text-xs font-medium text-muted"><span>{total ? `${done} of ${total} tasks done` : "No tasks yet"}</span><span className="text-ink">{pct}%</span></p>
-                      <Progress value={pct} label="Tasks done" />
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <AvatarGroup people={(p.members ?? []).map((id) => ({ name: users.find((u) => u.id === id)?.name ?? "Former member" }))} empty="No members" />
-                      {p.startDate && p.endDate && <span className="flex items-center gap-1 text-xs font-medium text-muted"><Calendar className="size-3" aria-hidden="true" />{formatDay(p.startDate)} – {formatDay(p.endDate)}</span>}
-                    </div>
-                  </div>
-                </a>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <SlidePanel isOpen={isPanelOpen} onClose={() => setIsPanelOpen(false)} title="New project" description="Start with a name. You can fill in the rest later." size="lg">
-        {isPanelOpen && <ProjectForm onClose={() => setIsPanelOpen(false)} />}
-      </SlidePanel>
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="-rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#EEEEEE" strokeWidth={stroke} />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none"
+        />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center font-mono text-[10px] font-semibold text-[#111111]">
+        {value}
+      </span>
     </div>
   );
 }
 
-function ProjectForm({ onClose }: { onClose: () => void }) {
-  const { createProject } = useProjects();
-  const { active, teams } = usePeople();
-  const { data: recent } = useApiQuery<{ recentAssignees: string[] }>(["recent-assignees"], "/api/workspace/recent-assignees");
-  const user = useUIStore((s) => s.user);
-  const [name, setName] = useState("");
-  const [cover, setCover] = useState("");
-  const [description, setDescription] = useState("");
-  const [dates, setDates] = useState({ start: "", end: "" });
-  const [stage, setStage] = useState<ProjectStage>("Planning");
-  const [priority, setPriority] = useState<Project["priority"]>("Medium");
-  const [members, setMembers] = useState<{ userId?: string; teamId?: string }[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+// ─── Animated linear "flow" bar under the cover image ────────────────────────
+function FlowBar({ pct, active }: { pct: number; active: boolean }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return (
+    <div className="h-0.75 w-full bg-[#F0F1F5]">
+      <div
+        className={`h-full bg-linear-to-r from-[#0038BC] to-[#5B8DEF] transition-[width] duration-700 ease-out motion-reduce:transition-none ${active ? "motion-safe:animate-pulse" : ""
+          }`}
+        style={{ width: mounted ? `${pct}%` : "0%" }}
+      />
+    </div>
+  );
+}
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) { setError("Give the project a name."); return; }
-    setBusy(true); setError(null);
+export function ProjectsView() {
+  usePageTitle("Projects", "Manage all your projects, deadlines, and teams in ProjectFlow.");
+
+  const { projects, isLoading, error, refresh, createProject } = useProjects();
+  const user = useUIStore((s) => s.user);
+  const navigate = useUIStore((s) => s.navigate);
+
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [usersList, setUsersList] = useState<User[]>([]);
+  const [allTasks, setAllTasks] = useState<Task[]>([]);
+
+  // Search & filter — purely client-side, no backend changes required
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<typeof STATUS_FILTERS[number]>("All");
+
+  const [projName, setProjName] = useState("");
+  const [coverUrl, setCoverUrl] = useState("");
+  const [desc, setDesc] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [priority, setPriority] = useState<any>("Medium");
+  const [selectedMembers, setSelectedMembers] = useState<{ userId?: string; teamId?: string }[]>([]);
+  const [teamsList, setTeamsList] = useState<{ id: string; name: string }[]>([]);
+  const [workspaceRecentIds, setWorkspaceRecentIds] = useState<string[]>([]);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [cloudinaryError, setCloudinaryError] = useState<string | null>(null);
+
+  useEffect(() => {
+    Promise.all([
+      apiFetch("/api/users"),
+      apiFetch("/api/tasks"),
+      apiFetch("/api/teams"),
+      apiFetch("/api/workspace/recent-assignees"),
+    ])
+      .then(async ([uRes, tRes, teamRes, recentRes]) => {
+        const uJ = uRes.ok ? await uRes.json() : [];
+        const tJ = tRes.ok ? await tRes.json() : [];
+        const teamJ = teamRes.ok ? await teamRes.json() : [];
+        const recentJ = recentRes.ok ? await recentRes.json() : { recentAssignees: [] };
+        return [uJ.data ?? uJ, tJ.data ?? tJ, teamJ, recentJ];
+      })
+      .then(([userData, taskData, teamData, recentData]) => {
+        setUsersList(userData.filter((u: User) => u.status === UserStatus.APPROVED));
+        setAllTasks(taskData);
+        setTeamsList(teamData);
+        setWorkspaceRecentIds(recentData.recentAssignees ?? []);
+      })
+      .catch(() => { });
+  }, []);
+
+  // Real completion stats per project, derived from tasks already in hand
+  const projectStats = useMemo(() => {
+    const map: Record<string, { total: number; done: number; pct: number }> = {};
+    for (const p of projects) {
+      const ts = allTasks.filter((t) => t.projectId === p.id && !t.deleted);
+      const done = ts.filter((t) => t.status === "Done").length;
+      map[p.id] = { total: ts.length, done, pct: ts.length ? Math.round((done / ts.length) * 100) : 0 };
+    }
+    return map;
+  }, [projects, allTasks]);
+
+  const projectStatuses = useMemo(() => {
+    const map: Record<string, DerivedProjectStatus> = {};
+    for (const p of projects) {
+      map[p.id] = deriveProjectStatus(allTasks.filter((t) => t.projectId === p.id));
+    }
+    return map;
+  }, [projects, allTasks]);
+
+  const statusCounts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const p of projects) {
+      const s = projectStatuses[p.id] ?? "Ongoing";
+      c[s] = (c[s] ?? 0) + 1;
+    }
+    return c;
+  }, [projects, projectStatuses]);
+
+  const filteredProjects = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return projects.filter((p) => {
+      if (statusFilter !== "All" && (projectStatuses[p.id] ?? "Ongoing") !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.richTextDescription || "").replace(/<[^>]*>/g, "").toLowerCase().includes(q)
+      );
+    });
+  }, [projects, query, statusFilter, projectStatuses]);
+
+  const trackedProjects = projects.filter((p) => (projectStats[p.id]?.total ?? 0) > 0);
+  const avgCompletion = trackedProjects.length
+    ? Math.round(trackedProjects.reduce((s, p) => s + projectStats[p.id].pct, 0) / trackedProjects.length)
+    : 0;
+
+  const uploadCover = async (file: File) => {
+    setIsUploading(true);
+    setCloudinaryError(null);
     try {
-      // A chosen team stands for the people in it.
-      const ids = new Set(members.flatMap((m) => (m.userId ? [m.userId] : active.filter((u) => u.teamId === m.teamId).map((u) => u.id))));
-      if (!ids.size && user) ids.add(user.id);
-      await createProject({ name: name.trim(), coverImageUrl: cover, richTextDescription: description, startDate: dates.start, endDate: dates.end, stage, priority, members: [...ids] });
-      notify("Project created.");
-      onClose();
-    } catch (err) { setError((err as Error).message); setBusy(false); }
+      const data = await uploadFileToCloudinary(file);
+      setCoverUrl(data.url);
+      if (data.simulated) setCloudinaryError("Simulation mode — placeholder image assigned.");
+    } catch (err: any) {
+      setCloudinaryError(err.message);
+    } finally {
+      setIsUploading(false);
+    }
   };
 
+  const resetForm = () => {
+    setProjName(""); setCoverUrl(""); setDesc(""); setStartDate(""); setEndDate("");
+    setPriority("Medium"); setSelectedMembers([]); setFormError(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!projName.trim()) {
+      setFormError("Project name is required.");
+      return;
+    }
+    if ((startDate && !endDate) || (endDate && !startDate)) {
+      setFormError("Provide both a start and end date, or leave both blank.");
+      return;
+    }
+    setIsSubmitting(true);
+    setFormError(null);
+    try {
+      const expandedUserIds = new Set<string>();
+      for (const sel of selectedMembers) {
+        if (sel.userId) expandedUserIds.add(sel.userId);
+        if (sel.teamId) {
+          usersList.filter((u) => u.teamId === sel.teamId).forEach((u) => expandedUserIds.add(u.id));
+        }
+      }
+      const memberIds = Array.from(expandedUserIds);
+
+      await createProject({
+        name: projName,
+        coverImageUrl: coverUrl || FALLBACK_COVER,
+        richTextDescription: desc,
+        startDate, endDate, priority,
+        members: memberIds.length ? memberIds : user ? [user.id] : [],
+      } as any);
+      resetForm();
+      setIsPanelOpen(false);
+      refresh();
+    } catch (err: any) {
+      setFormError(err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const hasActiveFilters = query.trim() !== "" || statusFilter !== "All";
+
   return (
-    <form onSubmit={submit} noValidate className="space-y-4">
-      <Alert message={error} />
-      <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Website relaunch" required />
-      <Field label="Start and end dates" optional><DateRangePicker value={dates} onChange={setDates} /></Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Stage"><Select value={stage} onChange={(e) => setStage(e.target.value as ProjectStage)}>{PROJECT_STAGES.map((s) => <option key={s}>{s}</option>)}</Select></Field>
-        <Field label="Priority"><Select value={priority} onChange={(e) => setPriority(e.target.value as Project["priority"])}>{PRIORITY_OPTS.map((p) => <option key={p}>{p}</option>)}</Select></Field>
+    <div className="space-y-7">
+      <style>{`
+        @keyframes pf-fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+        @keyframes pf-shimmer { from { transform: translateX(-150%); } to { transform: translateX(150%); } }
+      `}</style>
+
+      {/* ── Header ─────────────────────────────────────────────────────── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white rounded-xl border border-[#E8E8E8] px-5 py-4">
+        <div>
+          <h2 className="text-base font-semibold text-[#111111]">Projects</h2>
+          <p className="text-sm text-slate-500 mt-0.5">Manage workspaces, deadlines, and teams</p>
+        </div>
+        <Button onClick={() => setIsPanelOpen(true)} variant="primary">
+          <Plus className="w-4 h-4" />
+          New project
+        </Button>
       </div>
-      <Field label="Description" optional><MarkdownEditor value={description} onChange={setDescription} placeholder="Goals and scope" /></Field>
-      <div>
-        <p className="field-label">Members</p>
-        <AssigneePicker label="Members" users={active} teams={teams} selected={members} onChange={setMembers} recentIds={recent?.recentAssignees} />
+
+      {/* ── Content section: toolbar + project list, one cohesive card ─── */}
+      <div className="rounded-xl border border-[#E8E8E8] bg-white p-5 space-y-5">
+        {/* Toolbar: search + filters */}
+        <div className="flex flex-col gap-3 border-b border-[#F4F4F4] pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-1 flex-col gap-2.5 justify-between sm:flex-row sm:items-center">
+            <div className="relative max-w-sm flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A0A0A0]" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search projects…"
+                aria-label="Search projects"
+                className="w-full rounded-xl border border-[#E8E8E8] bg-white py-2.5 pl-9 pr-9 text-sm text-[#111111] placeholder:text-[#A0A0A0] transition-shadow focus:outline-none focus:ring-4 focus:ring-[#0038BC]/10 focus:border-[#0038BC]"
+              />
+              {query && (
+                <button
+                  onClick={() => setQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#A0A0A0] transition-colors hover:bg-[#F4F4F4] hover:text-[#111111]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
+              {STATUS_FILTERS.map((s) => {
+                const active = statusFilter === s;
+                const count = s === "All" ? projects.length : statusCounts[s] ?? 0;
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setStatusFilter(s)}
+                    aria-pressed={active}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all duration-150 ${active
+                      ? "bg-[#0038BC] text-white shadow-sm shadow-[#0038BC]/30 border border-transparent"
+                      : "border border-[#E8E8E8] bg-white text-slate-600 hover:border-[#0038BC]/30 hover:text-[#0038BC]"
+                      }`}
+                  >
+                    {s}
+                    <span className={`font-mono text-[10px] ${active ? "text-white/70" : "text-[#A0A0A0]"}`}>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {hasActiveFilters && (
+          <p className="text-xs text-slate-500">
+            {filteredProjects.length} match{filteredProjects.length !== 1 ? "es" : ""} found ·{" "}
+            <button
+              onClick={() => { setQuery(""); setStatusFilter("All"); }}
+              className="font-medium text-[#0038BC] hover:underline"
+            >
+              Clear filters
+            </button>
+          </p>
+        )}
+
+        {/* Body */}
+        {isLoading ? (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="overflow-hidden rounded-2xl border border-[#E8E8E8] bg-white">
+                <div className="relative h-36 overflow-hidden bg-[#F0F1F5]">
+                  <div className="absolute inset-0 -translate-x-full bg-linear-to-r from-transparent via-white/70 to-transparent motion-safe:animate-[pf-shimmer_1.6s_ease-in-out_infinite]" />
+                </div>
+                <div className="space-y-3 p-5">
+                  <div className="h-3 w-24 rounded-full bg-[#F0F1F5]" />
+                  <div className="h-4 w-3/4 rounded-full bg-[#F0F1F5]" />
+                  <div className="h-3 w-full rounded-full bg-[#F0F1F5]" />
+                  <div className="h-3 w-5/6 rounded-full bg-[#F0F1F5]" />
+                  <div className="flex items-center justify-between pt-3">
+                    <div className="h-8 w-8 rounded-full bg-[#F0F1F5]" />
+                    <div className="h-8 w-16 rounded-full bg-[#F0F1F5]" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : error ? (
+          <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+            <span className="rounded-full bg-red-100 p-2"><AlertCircle className="h-4 w-4" /></span>
+            <div>
+              <p className="font-medium">Couldn't load projects</p>
+              <p className="mt-0.5 text-red-600/90">{error}</p>
+            </div>
+          </div>
+        ) : projects.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#E8E8E8] py-24 text-center opacity-100 motion-safe:opacity-0 motion-safe:animate-[pf-fadeUp_0.5s_ease_forwards]">
+            <div className="relative mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-linear-to-br from-primary-light to-[#dbe6fb]">
+              <FolderKanban className="h-7 w-7 text-[#0038BC]" />
+              <span className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#EF8F00] text-white shadow-md">
+                <Plus className="h-3.5 w-3.5" />
+              </span>
+            </div>
+            <p className="text-base font-semibold text-[#111111]">Your workspace is empty</p>
+            <p className="mt-1.5 max-w-sm text-sm text-[#A0A0A0]">
+              Spin up your first project to start tracking tasks, deadlines, and how your team is moving.
+            </p>
+            <Button onClick={() => setIsPanelOpen(true)} variant="primary" className="mt-5">
+              <Plus className="h-4 w-4" /> New project
+            </Button>
+          </div>
+        ) : filteredProjects.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#E8E8E8] py-20 text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4F4F4]">
+              <Search className="h-5 w-5 text-[#A0A0A0]" />
+            </div>
+            <p className="font-medium text-slate-600">No projects match your search</p>
+            <p className="mt-1 text-sm text-[#A0A0A0]">Try a different keyword or clear your filters.</p>
+            <button
+              onClick={() => { setQuery(""); setStatusFilter("All"); }}
+              className="mt-4 text-sm font-medium text-[#0038BC] hover:underline"
+            >
+              Clear filters
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {filteredProjects.map((proj, idx) => {
+              const stats = projectStats[proj.id] ?? { total: 0, done: 0, pct: 0 };
+              const derivedStatus = projectStatuses[proj.id] ?? "Ongoing";
+              const sMeta = STATUS_META[derivedStatus];
+
+              const pMeta =
+                PRIORITY_META[proj.priority as keyof typeof PRIORITY_META] ??
+                PRIORITY_META["Medium"];
+
+              const overdue = derivedStatus !== "Done" && !!proj.endDate && new Date(proj.endDate) < new Date();
+              const ringValue = stats.total ? stats.pct : derivedStatus === "Done" ? 100 : 0;
+              const barValue = stats.total ? stats.pct : derivedStatus === "Done" ? 100 : 6;
+
+              return (
+                <button
+                  key={proj.id}
+                  onClick={() => navigate(`projects/${proj.id}`)}
+                  style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}
+                  className="group relative flex flex-col overflow-hidden rounded-2xl border border-[#E8E8E8] bg-white text-left opacity-100 transition-all duration-300 cursor-pointer hover:border-[#0038BC]/25 hover:shadow-[0_18px_40px_-12px_rgba(0,56,188,0.18)] motion-safe:opacity-0 motion-safe:animate-[pf-fadeUp_0.55s_ease_forwards]"
+                >
+                  {/* Media */}
+                  <div className="relative h-36 overflow-hidden bg-[#111111]">
+                    <img
+                      src={cloudinaryThumb(proj.coverImageUrl || FALLBACK_COVER, 480)}
+                      alt=""
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.07]"
+                    />
+                    <div className="absolute inset-0 bg-linear-to-t from-black/55 via-black/5 to-transparent" />
+
+                    <div className="absolute inset-x-3 top-3 flex items-center justify-between">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md ${sMeta.glass}`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${sMeta.dot} ${derivedStatus === "Ongoing" ? "motion-safe:animate-pulse" : ""
+                            }`}
+                        />
+                        {derivedStatus}
+                      </span>
+                      <span className={`rounded-full border px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md ${pMeta.glass}`}>
+                        {proj.priority}
+                      </span>
+                    </div>
+
+                    <span className="absolute bottom-3 right-3 flex h-8 w-8 translate-y-2 items-center justify-center rounded-full bg-white/90 text-[#0038BC] opacity-0 shadow-lg backdrop-blur transition-all duration-300 group-hover:translate-y-0 group-hover:opacity-100">
+                      <ArrowUpRight className="h-4 w-4" />
+                    </span>
+                  </div>
+
+                  <FlowBar pct={barValue} active={derivedStatus === "Ongoing"} />
+
+                  {/* Body */}
+                  <div className="flex flex-1 flex-col gap-3 p-5">
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] text-[#A0A0A0]">
+                      <Calendar className="h-3 w-3" />
+                      {proj.startDate && proj.endDate ? `${proj.startDate} → ${proj.endDate}` : "No timeline set"}
+                      {overdue && (
+                        <span className="ml-1.5 inline-flex items-center rounded-full bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-600">
+                          Past due
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="line-clamp-1 text-[15px] font-semibold text-[#111111] transition-colors group-hover:text-[#0038BC]">
+                      {proj.name}
+                    </h3>
+
+                    <p className="line-clamp-2 text-sm leading-relaxed text-slate-500">
+                      {(proj.richTextDescription || "").replace(/<[^>]*>/g, "") || "No description yet."}
+                    </p>
+
+                    <div className="mt-auto flex items-center justify-between border-t border-[#F4F4F4] pt-3.5">
+                      <div className="flex items-center -space-x-2">
+                        {(proj.members ?? []).slice(0, 4).map((mid) => {
+                          const m = usersList.find((u) => u.id === mid);
+                          return (
+                            <div
+                              key={mid}
+                              title={m?.name ?? "Member"}
+                              className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-primary-light text-[10px] font-semibold text-[#0038BC]"
+                            >
+                              {m ? m.name.charAt(0).toUpperCase() : "?"}
+                            </div>
+                          );
+                        })}
+                        {(proj.members?.length ?? 0) > 4 && (
+                          <div className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-[#F4F4F4] text-[10px] font-semibold text-slate-500">
+                            +{proj.members!.length - 4}
+                          </div>
+                        )}
+                        {(proj.members?.length ?? 0) === 0 && (
+                          <span className="text-xs text-[#A0A0A0]">Unassigned</span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {stats.total > 0 && (
+                          <span className="font-mono text-[11px] text-[#A0A0A0]">{stats.done}/{stats.total}</span>
+                        )}
+                        <ProgressRing value={ringValue} color={sMeta.ring} />
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
-      <CoverField value={cover} onChange={setCover} />
-      <FormActions><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" isLoading={busy}>Create project</Button></FormActions>
-    </form>
+
+      {/* ── New project slide panel ───────────────────────────────────── */}
+      <SlidePanel
+        isOpen={isPanelOpen}
+        onClose={() => { setIsPanelOpen(false); resetForm(); }}
+        title="New project"
+        description="Set the basics — you can fill in the rest later."
+        size="lg"
+      >
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <Alert type="error" message={formError} />
+
+          <Input id="proj-title" label="Project name" placeholder="e.g. Q4 Cloud Migration" value={projName} onChange={(e) => setProjName(e.target.value)} required />
+
+          {/* Cover image */}
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-[#3D3D3D]">Cover image</label>
+            <Dropzone
+              onFile={uploadCover}
+              accept="image/*"
+              className="group relative flex h-28 items-center justify-center gap-3 overflow-hidden rounded-xl"
+            >
+              {coverUrl ? (
+                <>
+                  <img src={coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-90" />
+                  <div className="absolute inset-0 bg-black/35" />
+                  <span className="relative z-10 flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1.5 text-xs font-medium text-green-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Cover set — click to replace
+                  </span>
+                </>
+              ) : isUploading ? (
+                <span className="flex items-center gap-2 text-xs text-slate-500">
+                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#0038BC] border-t-transparent" />
+                  Uploading…
+                </span>
+              ) : (
+                <div className="flex flex-col items-center text-[#A0A0A0] transition-colors group-hover:text-[#0038BC]">
+                  <ImageIcon className="mb-1 h-5 w-5" />
+                  <span className="text-xs">Drop an image, or click to browse</span>
+                </div>
+              )}
+            </Dropzone>
+            <Alert type="error" message={cloudinaryError} className="mt-1 text-xs py-2" />
+            <Input label="Or paste a cover URL" placeholder="https://…" value={coverUrl} onChange={(e) => setCoverUrl(e.target.value)} className="mt-2" />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <Input id="proj-start" label="Start date (optional)" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            <Input id="proj-end" label="End date (optional)" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-[#3D3D3D]">Priority</label>
+              <Select value={priority} onChange={(e) => setPriority(e.target.value)}>
+                {["Low", "Medium", "High", "Critical"].map((p) => <option key={p}>{p}</option>)}
+              </Select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-[#3D3D3D]">Description (optional)</label>
+            <MarkdownEditor value={desc} onChange={setDesc} placeholder="Describe the project goals and scope…" />
+          </div>
+
+          {/* Team members */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <label className="block text-sm font-medium text-[#3D3D3D]">Team members</label>
+              {selectedMembers.length > 0 && (
+                <span className="font-mono text-xs text-[#A0A0A0]">{selectedMembers.length} selected</span>
+              )}
+            </div>
+            <AssigneePicker
+              users={usersList}
+              teams={teamsList}
+              selected={selectedMembers}
+              onChange={setSelectedMembers}
+              recentIds={workspaceRecentIds}
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 border-t border-[#E8E8E8] pt-4">
+            <Button type="button" variant="outline" onClick={() => { setIsPanelOpen(false); resetForm(); }}>Cancel</Button>
+            <Button type="submit" variant="primary" isLoading={isSubmitting}>Create project</Button>
+          </div>
+        </form>
+      </SlidePanel>
+    </div>
   );
 }

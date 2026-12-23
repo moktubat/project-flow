@@ -1,74 +1,168 @@
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, FolderKanban, RotateCcw, Trash2 } from "lucide-react";
-import { usePageTitle } from "../../hooks/usePageTitle.js";
-import { apiFetch, apiSend } from "../../lib/api.js";
-import { formatDay } from "../../lib/format.js";
-import { askToConfirm, notify, notifyError } from "../../store/feedback-store.js";
-import { Project, Task } from "../../types/index.js";
-import { Alert } from "../ui/Alert.js";
-import { Badge } from "../ui/Badge.js";
+import { useEffect, useState } from "react";
+import { useUIStore } from "../../store/ui-store.js";
 import { Button } from "../ui/Button.js";
-import { IconChip, PageHeader } from "../ui/Card.js";
+import { Trash2, RotateCcw, Trash, AlertCircle, FileText, CheckSquare, Info } from "lucide-react";
+import { apiFetch } from "@/src/lib/api.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
 import { EmptyState } from "../ui/EmptyState.js";
-import { SkeletonRows } from "../ui/Spinner.js";
-import { Tabs } from "../ui/Tabs.js";
 
-interface Item { type: "project" | "task"; id: string; name: string; note: string; deletedAt?: string }
-const DAYS_KEPT = 15;
-const daysLeft = (deletedAt?: string) => (deletedAt ? Math.max(0, DAYS_KEPT - Math.floor((Date.now() - Date.parse(deletedAt)) / 86_400_000)) : DAYS_KEPT);
+interface TrashedProject { id: string; name: string; startDate: string; endDate: string; deletedAt?: string; }
+interface TrashedTask { id: string; title: string; projectName?: string; category: string; deletedAt?: string; }
 
 export default function TrashBinView() {
-  usePageTitle("Trash", "Restore deleted projects and tasks.");
-  const queryClient = useQueryClient();
-  const { data: items = [], isLoading, error, refetch } = useQuery<Item[]>({
-    queryKey: ["trash"],
-    staleTime: 0,
-    queryFn: async () => {
-      const res = await apiFetch("/api/trash");
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || "The trash could not be loaded.");
-      return [
-        ...(json.projects ?? []).map((p: Project) => ({ type: "project", id: p.id, name: p.name, note: "Project", deletedAt: p.deletedAt })),
-        ...(json.tasks ?? []).map((t: Task) => ({ type: "task", id: t.id, name: t.title, note: t.projectName ? `Task in ${t.projectName}` : "Task", deletedAt: t.deletedAt })),
-      ];
-    },
-  });
-  const [tab, setTab] = useState<"all" | "project" | "task">("all");
-  const [busy, setBusy] = useState<string | null>(null);
-  const shown = items.filter((i) => tab === "all" || i.type === tab);
+  const navigate = useUIStore((s) => s.navigate);
+  const [projects, setProjects] = useState<TrashedProject[]>([]);
+  const [tasks, setTasks] = useState<TrashedTask[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<"all" | "projects" | "tasks">("all");
+  const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [acting, setActing] = useState<string | null>(null);
 
-  const run = async (item: Item, action: () => Promise<unknown>, message: string) => {
-    setBusy(item.id);
-    try { await action(); await Promise.all([refetch(), queryClient.invalidateQueries({ queryKey: ["projects"] }), queryClient.invalidateQueries({ queryKey: ["tasks"] })]); notify(message); } catch (e) { notifyError(e); } finally { setBusy(null); }
+  const load = async () => {
+    setLoading(true);
+    try {
+      const r = await apiFetch("/api/trash");
+      if (r.ok) { const d = await r.json(); setProjects(d.projects ?? []); setTasks(d.tasks ?? []); }
+      else setFeedback({ ok: false, msg: "Failed to load trash." });
+    } catch { setFeedback({ ok: false, msg: "Network error." }); }
+    finally { setLoading(false); }
   };
-  const restore = (i: Item) => run(i, () => apiSend(`/api/trash/restore/${i.type}/${i.id}`, "POST"), `"${i.name}" was restored.`);
-  const purge = async (i: Item) => {
-    const body = i.type === "project" ? `"${i.name}", its tasks, comments and files will be deleted for good.` : `"${i.name}" and its comments will be deleted for good.`;
-    if (await askToConfirm({ title: "Delete forever?", body: `${body} This can't be undone.`, action: "Delete forever" })) await run(i, () => apiSend(`/api/trash/delete/${i.type}/${i.id}`, "DELETE"), `"${i.name}" was deleted.`);
+
+  useEffect(() => { load(); }, []);
+
+  const restore = async (type: "project" | "task", id: string) => {
+    setActing(id); setFeedback(null);
+    const r = await apiFetch(`/api/trash/restore/${type}/${id}`, { method: "POST" });
+    const d = await r.json();
+    setFeedback({ ok: r.ok, msg: d.message ?? d.error ?? "Done" });
+    if (r.ok) load();
+    setActing(null);
+  };
+
+  const purge = async (type: "project" | "task", id: string, name: string) => {
+    if (!confirm(`Permanently delete "${name}"? This cannot be undone.`)) return;
+    setActing(id); setFeedback(null);
+    const r = await apiFetch(`/api/trash/delete/${type}/${id}`, { method: "DELETE" });
+    const d = await r.json();
+    setFeedback({ ok: r.ok, msg: d.message ?? d.error ?? "Done" });
+    if (r.ok) load();
+    setActing(null);
+  };
+
+  const daysLeft = (s?: string) => {
+    if (!s) return 15;
+    return Math.max(0, 15 - Math.floor((Date.now() - new Date(s).getTime()) / 86400000));
   };
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Trash" note={`Items are deleted for good after ${DAYS_KEPT} days`} />
-      <Tabs label="Show" value={tab} onChange={setTab} tabs={[{ value: "all", label: "All", count: items.length }, { value: "project", label: "Projects", count: items.filter((i) => i.type === "project").length }, { value: "task", label: "Tasks", count: items.filter((i) => i.type === "task").length }]} />
-      {isLoading ? <SkeletonRows rows={4} /> : error ? <Alert message={error.message} /> : (
-        <div className="overflow-hidden rounded-card bg-surface">
-          {shown.length === 0 ? <EmptyState icon={Trash2} title="Nothing here" subtitle="Projects and tasks you delete appear here first." /> : (
-            <ul className="divide-y divide-line">
-              {shown.map((i) => {
-                const left = daysLeft(i.deletedAt);
-                return (
-                  <li key={i.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                    <IconChip icon={i.type === "project" ? FolderKanban : CheckSquare} />
-                    <div className="min-w-0 flex-1 basis-48"><p className="truncate font-medium">{i.name}</p><p className="truncate text-xs text-muted">{i.note}{i.deletedAt && ` · Deleted ${formatDay(i.deletedAt)}`}</p></div>
-                    <Badge tone={left <= 3 ? "danger" : "neutral"}>{left} {left === 1 ? "day" : "days"} left</Badge>
-                    <span className="flex gap-2"><Button variant="outline" size="sm" disabled={busy !== null} isLoading={busy === i.id} aria-label={`Restore ${i.name}`} onClick={() => restore(i)}><RotateCcw className="size-3.5" aria-hidden="true" />Restore</Button><Button variant="ghost" size="sm" className="!text-danger-700 hover:bg-danger-100" disabled={busy !== null} aria-label={`Delete ${i.name} forever`} onClick={() => purge(i)}>Delete forever</Button></span>
-                  </li>
-                );
-              })}
-            </ul>
+    <div className="space-y-4">
+      <div className="bg-white border border-[#E8E8E8] rounded-xl px-4 py-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-[#111111]">Trash</h2>
+            <p className="text-sm text-slate-500 mt-0.5">Items are permanently deleted after 15 days</p>
+          </div>
+          <Button onClick={() => navigate("dashboard")} variant="outline" size="sm">Back to workspace</Button>
+        </div>
+      </div>
+
+      <Alert type="info" message="Deleting a project permanently also removes all its tasks, comments, and attached files from storage." />
+
+      <Alert type={feedback?.ok ? "success" : "error"} message={feedback?.msg ?? null} />
+
+      <div className="flex gap-1 bg-[#F4F4F4] p-1 rounded-xl w-fit">
+        {(["all", "projects", "tasks"] as const).map((t) => (
+          <button key={t} onClick={() => setTab(t)}
+            className={`px-3 py-1.5 text-sm rounded-lg capitalize transition-colors ${tab === t ? "bg-white text-[#111111] font-medium shadow-sm" : "text-slate-500 hover:text-[#111111]"}`}>
+            {t === "all" ? `All (${projects.length + tasks.length})` : t === "projects" ? `Projects (${projects.length})` : `Tasks (${tasks.length})`}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <Spinner size="md" className="py-16" />
+      ) : (
+        <div className="space-y-4">
+          {tab !== "tasks" && projects.length > 0 && (
+            <div>
+              <p className="text-sm font-medium text-[#111111] mb-2">Projects ({projects.length})</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {projects.map((p) => {
+                  const d = daysLeft(p.deletedAt);
+                  return (
+                    <div key={p.id} className="bg-white border border-[#E8E8E8] rounded-xl p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="flex items-center gap-2">
+                          <FileText className="w-3.5 h-3.5 text-slate-500" />
+                          <span className="text-xs text-slate-500">Project</span>
+                        </div>
+                        <span className={`text-xs px-2 py-0.5 rounded-md font-medium ${d <= 3 ? "bg-red-50 text-red-700 border border-red-200" : "bg-amber-50 text-amber-700 border border-amber-200"}`}>
+                          {d}d left
+                        </span>
+                      </div>
+                      <p className="text-sm font-medium text-[#111111] mb-0.5">{p.name}</p>
+                      <p className="text-xs text-[#A0A0A0] mb-3">Deleted {p.deletedAt ? new Date(p.deletedAt).toLocaleDateString() : "—"}</p>
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => restore("project", p.id)} isLoading={acting === p.id}>
+                          <RotateCcw className="w-3 h-3" /> Restore
+                        </Button>
+                        <Button size="sm" variant="danger" onClick={() => purge("project", p.id, p.name)} isLoading={acting === p.id}>
+                          <Trash className="w-3 h-3" /> Delete forever
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
+
+          {tab !== "projects" && tasks.length > 0 && (
+            <div>
+              <p className="text-sm font-medium text-[#111111] mb-2">Tasks ({tasks.length})</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {tasks.map((t) => {
+                  const d = daysLeft(t.deletedAt);
+                  return (
+                    <div key={t.id} className="bg-white border border-[#E8E8E8] rounded-xl p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="flex items-center gap-2">
+                          <CheckSquare className="w-3.5 h-3.5 text-slate-500" />
+                          <span className="text-xs text-slate-500">Task</span>
+                        </div>
+                        <span className={`text-xs px-2 py-0.5 rounded-md font-medium ${d <= 3 ? "bg-red-50 text-red-700 border border-red-200" : "bg-amber-50 text-amber-700 border border-amber-200"}`}>
+                          {d}d left
+                        </span>
+                      </div>
+                      <p className="text-sm font-medium text-[#111111] mb-0.5">{t.title}</p>
+                      {t.projectName && <p className="text-xs text-slate-500 mb-0.5">Project: {t.projectName}</p>}
+                      <p className="text-xs text-[#A0A0A0] mb-3">Deleted {t.deletedAt ? new Date(t.deletedAt).toLocaleDateString() : "—"}</p>
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => restore("task", t.id)} isLoading={acting === t.id}>
+                          <RotateCcw className="w-3 h-3" /> Restore
+                        </Button>
+                        <Button size="sm" variant="danger" onClick={() => purge("task", t.id, t.title)} isLoading={acting === t.id}>
+                          <Trash className="w-3 h-3" /> Delete forever
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {((tab === "all" && projects.length === 0 && tasks.length === 0) ||
+            (tab === "projects" && projects.length === 0) ||
+            (tab === "tasks" && tasks.length === 0)) && (
+              <EmptyState
+                icon={Trash2}
+                title="Trash is empty"
+                subtitle="Nothing here waiting to be deleted."
+                className="py-16 border-2 border-dashed border-[#E8E8E8] rounded-xl"
+              />
+            )}
         </div>
       )}
     </div>

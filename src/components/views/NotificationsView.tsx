@@ -1,75 +1,114 @@
 import { useEffect, useState } from "react";
-import { Bell, CheckCheck, FolderKanban, UserCheck } from "lucide-react";
-import { usePageTitle } from "../../hooks/usePageTitle.js";
-import { apiFetch, apiSend } from "../../lib/api.js";
-import { cx } from "../../lib/cx.js";
-import { formatDateTime } from "../../lib/date.js";
-import { notifyError } from "../../store/feedback-store.js";
 import { useUIStore } from "../../store/ui-store.js";
-import { Notification } from "../../types/index.js";
-import { Alert } from "../ui/Alert.js";
 import { Button } from "../ui/Button.js";
-import { PageHeader } from "../ui/Card.js";
-import { EmptyState } from "../ui/EmptyState.js";
+import { Bell, Briefcase, BookmarkCheck, Calendar } from "lucide-react";
 import { Pagination } from "../ui/Pagination.js";
-import { SkeletonRows } from "../ui/Spinner.js";
+import { apiFetch } from "@/src/lib/api.js";
+import { formatDateTime } from "@/src/lib/date.js";
+import { EmptyState } from "../ui/EmptyState.js";
 
 export function NotificationsView() {
-  usePageTitle("Notifications", "What changed in your projects.");
-  // The newest page is shared with the badge in the menu. Older pages stay here, so the two don't overwrite each other.
-  const latest = useUIStore((s) => s.notifications);
-  const setLatest = useUIStore((s) => s.setNotifications);
+  const notifications = useUIStore((s) => s.notifications);
+  const setNotifications = useUIStore((s) => s.setNotifications);
   const navigate = useUIStore((s) => s.navigate);
-  const [older, setOlder] = useState<Notification[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const list = page === 1 ? latest : older;
-  const unread = latest.filter((n) => !n.isRead).length;
 
-  const load = async () => {
+  // Only fetches explicitly on user action (mark read), not on mount
+  const fetchNotifications = async () => {
+    setIsLoading(true);
     try {
       const res = await apiFetch(`/api/notifications?page=${page}`);
-      if (!res.ok) throw new Error();
-      const json = await res.json();
-      (page === 1 ? setLatest : setOlder)(json.data);
-      setTotalPages(json.pagination.totalPages);
-      setError(null);
-    } catch { setError("Your notifications could not be loaded. Please try again."); } finally { setIsLoading(false); }
+      if (res.ok) {
+        const json = await res.json();
+        setNotifications(json.data ?? json);
+        setTotalPages(json.pagination?.totalPages ?? 1);
+      }
+    } finally {
+      setIsLoading(false);
+    }
   };
-  useEffect(() => { setIsLoading(true); load(); }, [page]);
 
-  const open = async (n: Notification) => {
-    try { if (!n.isRead) { await apiSend(`/api/notifications/${n.id}/read`, "PUT"); await load(); } } catch (e) { notifyError(e); return; }
-    if (n.relatedProjectId) navigate(`projects/${n.relatedProjectId}`);
+  useEffect(() => { fetchNotifications(); }, [page]);
+
+  const markRead = async (id: string, projectId?: string) => {
+    const res = await apiFetch(`/api/notifications/${id}/read`, { method: "PUT" });
+    if (res.ok) {
+      await fetchNotifications();
+      if (projectId) navigate(`projects/${projectId}`);
+    }
   };
-  const readAll = async () => { try { await apiSend("/api/notifications/read-all", "POST"); await load(); } catch (e) { notifyError(e); } };
+
+  const markAllRead = async () => {
+    const res = await apiFetch("/api/notifications/read-all", { method: "POST" });
+    if (res.ok) await fetchNotifications();
+  };
+
+  const unread = notifications.filter((n) => !n.isRead);
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Notifications" note={unread ? `${unread} unread` : "You're all caught up"}>
-        {unread > 0 && <Button variant="outline" onClick={readAll}><CheckCheck className="size-4" aria-hidden="true" />Mark all as read</Button>}
-      </PageHeader>
-      <Alert message={error} />
-      {isLoading && list.length === 0 ? <SkeletonRows rows={5} /> : (
-        <div className="overflow-hidden rounded-card bg-surface">
-          {list.length === 0 ? <EmptyState icon={Bell} title="No notifications" subtitle="Assignments, mentions and approvals appear here." /> : (
-            <ul className="divide-y divide-line">
-              {list.map((n) => {
-                const Icon = n.type === "approval" ? UserCheck : FolderKanban;
-                return (
-                  <li key={n.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 px-5 py-4 sm:flex-nowrap">
-                    <span className={cx("inline-flex size-8 shrink-0 items-center justify-center rounded-control", n.isRead ? "bg-surface-muted text-muted" : "bg-primary-100 text-primary-700")}><Icon className="size-4" aria-hidden="true" /></span>
-                    <div className="min-w-0 flex-1 basis-3/4 sm:basis-0"><p className={cx("break-words", !n.isRead && "font-medium")}>{!n.isRead && <span className="sr-only">Unread: </span>}{n.message}</p><p className="mt-0.5 text-xs font-medium text-muted">{formatDateTime(n.createdAt)}</p></div>
-                    {(n.relatedProjectId || !n.isRead) && <Button variant="ghost" size="sm" className="max-sm:ml-8" onClick={() => open(n)}>{n.relatedProjectId ? "Open project" : "Mark as read"}</Button>}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex items-center justify-between bg-white rounded-xl border border-[#E8E8E8] px-5 py-4">
+        <div>
+          <h2 className="text-base font-semibold text-[#111111]">Notifications</h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {unread.length > 0 ? `${unread.length} unread` : "All caught up"}
+          </p>
         </div>
-      )}
+        {unread.length > 0 && (
+          <Button onClick={markAllRead} variant="outline" size="sm">
+            <BookmarkCheck className="w-4 h-4" />
+            Mark all as read
+          </Button>
+        )}
+      </div>
+
+      {/* Notifications List */}
+      <div className="bg-white border border-[#E8E8E8] rounded-xl divide-y divide-[#F4F4F4] overflow-hidden">
+        {notifications.map((n) => (
+          <div
+            key={n.id}
+            className={`flex items-start gap-3.5 px-5 py-4 transition-colors ${n.isRead ? "" : "bg-[#F7F8FA]"}`}
+          >
+            {/* Icon */}
+            <div className={`p-2 rounded-lg shrink-0 mt-0.5 ${n.type === "approval" ? "bg-primary-light text-[#0038BC]" : "bg-accent-light text-[#EF8F00]"}`}>
+              {n.type === "approval" ? <BookmarkCheck className="w-4 h-4" /> : <Briefcase className="w-4 h-4" />}
+            </div>
+
+            {/* Content */}
+            <div className="flex-1 min-w-0">
+              <p className={`text-sm ${n.isRead ? "text-slate-600" : "text-[#111111] font-medium"}`}>
+                {n.message}
+              </p>
+              <p className="text-xs text-[#A0A0A0] mt-1 flex items-center gap-1">
+                <Calendar className="w-3 h-3" />
+                {formatDateTime(n.createdAt)}
+              </p>
+            </div>
+
+            {/* Action */}
+            {!n.isRead ? (
+              <Button
+                onClick={() => markRead(n.id, n.relatedProjectId)}
+                variant="ghost"
+                size="sm"
+                className="shrink-0 text-[#0038BC] hover:bg-primary-light"
+                disabled={isLoading}
+              >
+                Mark read
+              </Button>
+            ) : (
+              <span className="text-xs text-[#A0A0A0] shrink-0 pt-1">Read</span>
+            )}
+          </div>
+        ))}
+
+        {notifications.length === 0 && (
+          <EmptyState icon={Bell} title="No notifications" subtitle="You'll be notified here when things happen." className="py-20" />
+        )}
+      </div>
       <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
   );

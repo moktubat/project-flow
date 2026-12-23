@@ -1,43 +1,104 @@
-import React, { useId, useRef } from "react";
-import { createPortal } from "react-dom";
+import React, { useEffect, useRef } from "react";
 import { X } from "lucide-react";
-import { cx } from "../../lib/cx.js";
-import { useFocusTrap } from "../../hooks/useFocusTrap.js";
-import { IconButton } from "./Button.js";
 
-interface SlidePanelProps { isOpen: boolean; onClose: () => void; title: string; description?: string; children: React.ReactNode; size?: keyof typeof SIZES }
-const SIZES = { sm: "max-w-sm", md: "max-w-md", lg: "max-w-lg", xl: "max-w-2xl" };
-
-export function SlidePanel({ isOpen, onClose, title, description, children, size = "md" }: SlidePanelProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  useFocusTrap(ref, isOpen, onClose);
-  // Placed at the end of the page, so spacing around the place that opens it has no effect.
-  return createPortal(
-    <>
-      <div aria-hidden="true" onClick={onClose} className={cx("fixed inset-0 z-40 bg-ink/40 transition-opacity duration-200", isOpen ? "opacity-100" : "pointer-events-none opacity-0")} />
-      {/* "inert" keeps the keyboard and screen readers out while the panel is off screen. */}
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        inert={!isOpen}
-        className={cx("fixed inset-y-0 right-0 z-50 flex h-dvh w-full flex-col bg-surface transition-[translate,visibility] duration-200 ease-out", SIZES[size], isOpen ? "visible translate-x-0 shadow-float" : "invisible translate-x-full")}
-      >
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line py-4 pr-3 pl-5">
-          <div className="min-w-0 pt-1">
-            <h2 id={titleId} className="text-base font-semibold break-words">{title}</h2>
-            {description && <p className="mt-0.5 text-xs font-medium break-words text-muted">{description}</p>}
-          </div>
-          <IconButton icon={X} label="Close" onClick={onClose} />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
-      </div>
-    </>,
-    document.body,
-  );
+interface SlidePanelProps {
+    isOpen: boolean;
+    onClose: () => void;
+    title: string;
+    description?: string;
+    children: React.ReactNode;
+    size?: "sm" | "md" | "lg" | "xl";
+    overlay?: boolean;
 }
 
-/** The row of buttons at the end of a form in a panel. */
-export const FormActions = ({ children }: { children: React.ReactNode }) => <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">{children}</div>;
+const SIZE_CLASSES: Record<string, string> = {
+    sm: "w-full max-w-sm",
+    md: "w-full max-w-md",
+    lg: "w-full max-w-lg",
+    xl: "w-full max-w-2xl",
+};
+
+export function SlidePanel({
+    isOpen,
+    onClose,
+    title,
+    description,
+    children,
+    size = "md",
+    overlay = true,
+}: SlidePanelProps) {
+    const panelRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        const handleKey = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && isOpen) onClose();
+        };
+        window.addEventListener("keydown", handleKey);
+        return () => window.removeEventListener("keydown", handleKey);
+    }, [isOpen, onClose]);
+
+    useEffect(() => {
+        if (isOpen) {
+            document.body.style.overflow = "hidden";
+        } else {
+            document.body.style.overflow = "";
+        }
+        return () => { document.body.style.overflow = ""; };
+    }, [isOpen]);
+
+    useEffect(() => {
+        if (isOpen && panelRef.current) {
+            const first = panelRef.current.querySelector<HTMLElement>(
+                'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+            );
+            first?.focus();
+        }
+    }, [isOpen]);
+
+    return (
+        <>
+            <div
+                className={`fixed inset-0 z-40 bg-black/40 backdrop-blur-sm transition-opacity duration-300 ${isOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}
+                style={{ height: "100dvh" }}
+                aria-hidden="true"
+                onClick={onClose}
+            />
+
+            <div
+                ref={panelRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={title}
+                style={{ height: "100dvh" }}
+                className={`
+        fixed inset-y-0 right-0 z-50 flex flex-col
+        bg-white shadow-2xl border-l border-[#E8E8E8]
+        transform transition-transform duration-300 ease-in-out
+        ${SIZE_CLASSES[size]}
+        ${isOpen ? "translate-x-0" : "translate-x-full"}
+    `}
+            >
+                {/* Header */}
+                <div className="flex items-start justify-between px-5 py-4 border-b border-[#E8E8E8] bg-white shrink-0">
+                    <div className="min-w-0 pr-3">
+                        <h2 className="text-base font-semibold text-[#111111] truncate">{title}</h2>
+                        {description && (
+                            <p className="text-sm text-slate-500 mt-0.5">{description}</p>
+                        )}
+                    </div>
+                    <button
+                        onClick={onClose}
+                        className="p-1.5 text-slate-500 hover:text-[#111111] hover:bg-[#F4F4F4] rounded-lg transition-colors shrink-0"
+                        aria-label="Close panel"
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                    {children}
+                </div>
+            </div>
+        </>
+    );
+}

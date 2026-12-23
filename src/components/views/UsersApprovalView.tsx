@@ -1,120 +1,356 @@
-import { useState } from "react";
-import { Copy, Link, Trash2, UserCheck, X } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { usePageTitle } from "../../hooks/usePageTitle.js";
-import { usePeople } from "../../hooks/usePeople.js";
-import { apiSend, fetchAll } from "../../lib/api.js";
-import { cx } from "../../lib/cx.js";
-import { formatDateTime } from "../../lib/date.js";
-import { formatDay, roleLabel } from "../../lib/format.js";
-import { isAdmin } from "../../lib/permissions.js";
-import { askToConfirm, notify, notifyError } from "../../store/feedback-store.js";
+import React, { useState, useEffect } from "react";
 import { useUIStore } from "../../store/ui-store.js";
-import { canManageUser, Invitation, User, UserStatus } from "../../types/index.js";
-import { copyInviteLink, InviteForm } from "../people/InviteForm.js";
-import { RoleField, TeamField } from "../people/MemberFields.js";
-import { Alert } from "../ui/Alert.js";
-import { Avatar } from "../ui/Avatar.js";
-import { Badge, StatusBadge } from "../ui/Badge.js";
-import { Button, IconButton } from "../ui/Button.js";
-import { Card, PageHeader } from "../ui/Card.js";
-import { EmptyState } from "../ui/EmptyState.js";
+import { Button } from "../ui/Button.js";
+import { User, Role, UserStatus } from "../../types/index.js";
+import { ShieldCheck, Sparkles, AlertCircle, Link, Copy, Check, Trash2, Clock } from "lucide-react";
 import { Pagination } from "../ui/Pagination.js";
-import { SkeletonRows } from "../ui/Spinner.js";
-import { Tabs } from "../ui/Tabs.js";
+import { apiFetch } from "@/src/lib/api.js";
+import { Alert } from "../ui/Alert.js";
+import { Spinner } from "../ui/Spinner.js";
+import { Select } from "../ui/Select.js";
+import { EmptyState } from "../ui/EmptyState.js";
 
-const PER_PAGE = 25;
-const COLUMNS = "lg:grid lg:grid-cols-[minmax(0,1fr)_5.5rem_9rem_9rem_14rem] lg:items-center lg:gap-4";
+const STATUS_STYLES: Record<string, string> = {
+  APPROVED: "bg-green-50 text-green-700 border border-green-200",
+  PENDING: "bg-amber-50 text-amber-700 border border-amber-200",
+  REJECTED: "bg-red-50 text-red-700 border border-red-200",
+  INACTIVE: "bg-[#F4F4F4] text-slate-500 border border-[#E8E8E8]",
+};
+
+const SEL = "px-2 py-1 border border-[#D0D0D0] bg-white rounded-lg text-xs focus:outline-none focus:border-[#0038BC]";
 
 export function UsersApprovalView() {
-  usePageTitle("Members", "Manage the people in your ProjectFlow workspace.");
-  const { users, teams, isLoading, error, refresh } = usePeople();
-  const invitations = useQuery({ queryKey: ["invitations"], queryFn: () => fetchAll<Invitation>("/api/invitations") });
-  const [tab, setTab] = useState<"members" | "invitations">("members");
-  const [page, setPage] = useState(1);
+  const self = useUIStore((s) => s.user);
+  const [users, setUsers] = useState<User[]>([]);
+  const [teams, setTeams] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState<string | null>(null);
+  const [tab, setTab] = useState<"directory" | "invitations">("directory");
 
-  // People waiting for an answer come first.
-  const sorted = [...users].sort((a, b) => Number(b.status === UserStatus.PENDING) - Number(a.status === UserStatus.PENDING) || a.name.localeCompare(b.name));
-  const totalPages = Math.ceil(sorted.length / PER_PAGE);
-  const current = Math.min(page, Math.max(1, totalPages));
+  const [invites, setInvites] = useState<any[]>([]);
+  const [invLoading, setInvLoading] = useState(false);
+  const [invRole, setInvRole] = useState<Role>(Role.JUNIOR);
+  const [invTeam, setInvTeam] = useState("");
+  const [invEmail, setInvEmail] = useState("");
+  const [invLimit, setInvLimit] = useState(1);
+  const [invPlan, setInvPlan] = useState<"Free" | "Paid" | "Enterprise">("Free");
+  const [copied, setCopied] = useState<string | null>(null);
+
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+
+  const load = async () => {
+    setLoading(true);
+    const [uR, tR] = await Promise.all([
+      apiFetch(`/api/users?page=${page}`),
+      apiFetch("/api/teams"),
+    ]);
+
+    if (uR.ok) {
+      const uJ = await uR.json();
+      setUsers(uJ.data ?? uJ);
+      setTotalPages(uJ.pagination?.totalPages ?? 1);
+    } else {
+      const d = await uR.json();
+      setErr(d.error);
+    }
+
+    if (tR.ok) setTeams(await tR.json());
+    setLoading(false);
+  };
+
+  const loadInvites = async () => {
+    setInvLoading(true);
+    const r = await apiFetch("/api/invitations");
+    if (r.ok) setInvites(await r.json());
+    setInvLoading(false);
+  };
+
+  useEffect(() => {
+    load();
+    loadInvites();
+  }, [page]);
+
+  const updateStatus = async (id: string, status: UserStatus) => {
+    const res = await apiFetch(`/api/users/${id}/status`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+    if (res.ok) load(); else { const d = await res.json(); alert(d.error); }
+  };
+
+  const updateRole = async (id: string, role: Role) => {
+    const res = await apiFetch(`/api/users/${id}/role`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role }) });
+    if (res.ok) load(); else { const d = await res.json(); alert(d.error); }
+  };
+
+  const updateTeam = async (id: string, teamId: string) => {
+    const res = await apiFetch(`/api/users/${id}/details`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ teamId }) });
+    if (res.ok) load(); else { const d = await res.json(); alert(d.error); }
+  };
+
+  const createInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const teamName = teams.find((t) => t.id === invTeam)?.name;
+    const res = await apiFetch("/api/invitations", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: invEmail || undefined, role: invRole, teamId: invTeam || undefined, teamName: teamName || undefined, usedLimit: invLimit, plan: invPlan }),
+    });
+    if (res.ok) { setInvEmail(""); setInvTeam(""); loadInvites(); }
+    else { const d = await res.json(); alert(d.error); }
+  };
+
+  const revokeInvite = async (id: string) => {
+    if (!confirm("Revoke this invitation?")) return;
+    const res = await apiFetch(`/api/invitations/${id}/revoke`, { method: "POST" });
+    if (res.ok) loadInvites(); else { const d = await res.json(); alert(d.error); }
+  };
+
+  const copyLink = (id: string) => {
+    navigator.clipboard.writeText(`${location.origin}/#/register?inviteToken=${id}`);
+    setCopied(id); setTimeout(() => setCopied(null), 2000);
+  };
+
+  const deleteUser = async (id: string, name: string) => {
+    if (!confirm(`Are you sure you want to permanently delete "${name}"? This cannot be undone.`)) return;
+    const res = await apiFetch(`/api/users/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      load();
+    } else {
+      const d = await res.json();
+      alert(d.error || "Failed to delete user.");
+    }
+  };
+
+  const canAdmin = self && [Role.SUPER_ADMIN, Role.ADMIN].includes(self.role);
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Members" note="Who can sign in, and what they may do" />
-      <Tabs label="Show" value={tab} onChange={setTab} tabs={[{ value: "members", label: "Members", count: users.length }, { value: "invitations", label: "Invitations", count: invitations.data?.length ?? 0 }]} />
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-[#E8E8E8] rounded-xl px-4 py-3.5">
+        <div>
+          <h2 className="text-base font-semibold text-[#111111]">Access management</h2>
+          <p className="text-sm text-slate-500 mt-0.5">Manage users, roles, and invitations</p>
+        </div>
+        <Button onClick={tab === "directory" ? load : loadInvites} variant="outline" size="sm">Refresh</Button>
+      </div>
 
-      {tab === "members" && (isLoading ? <SkeletonRows rows={6} /> : error ? <Alert message={error} /> : (
+      <div className="flex gap-1 bg-[#F4F4F4] p-1 rounded-xl w-fit">
+        {(["directory", "invitations"] as const).map((t) => (
+          <button key={t} onClick={() => setTab(t)}
+            className={`px-4 py-1.5 text-sm rounded-lg transition-colors ${tab === t ? "bg-white text-[#111111] font-medium shadow-sm" : "text-slate-500 hover:text-[#111111]"}`}>
+            {t === "directory" ? `Members (${users.length})` : `Invitations (${invites.length})`}
+          </button>
+        ))}
+      </div>
+
+      {tab === "directory" && (
         <>
-          <div className="overflow-hidden rounded-card bg-surface">
-            <div aria-hidden="true" className={cx("hidden border-b border-line px-5 py-3 text-xs font-medium text-muted", COLUMNS)}><span>Person</span><span>Status</span><span>Role</span><span>Team</span><span /></div>
-            <ul className="divide-y divide-line">
-              {sorted.slice((current - 1) * PER_PAGE, current * PER_PAGE).map((u) => (
-                <li key={u.id} className={cx("space-y-3 px-5 py-3 lg:space-y-0", COLUMNS)}>
-                  <div className="flex min-w-0 items-center gap-3"><Avatar name={u.name} size="md" /><div className="min-w-0"><p aria-hidden="true" className="truncate font-medium">{u.name}</p><p className="truncate text-xs text-muted" title={u.email}>@{u.username} · {u.email}</p></div></div>
-                  <div><StatusBadge status={u.status} /></div>
-                  <div className="flex items-center gap-2 lg:contents"><div className="min-w-0 flex-1"><RoleField user={u} /></div><div className="min-w-0 flex-1"><TeamField user={u} teams={teams} /></div></div>
-                  <MemberActions user={u} onChanged={refresh} />
-                </li>
-              ))}
-            </ul>
-          </div>
-          <Pagination page={current} totalPages={totalPages} onPageChange={setPage} />
+          {loading ? (
+            <Spinner size="md" className="py-20" />
+          ) : err ? (
+            <Alert type="error" message={err} />
+          ) : (
+            <div className="bg-white border border-[#E8E8E8] rounded-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-[#F7F8FA] border-b border-[#E8E8E8] text-xs text-slate-500">
+                      <th className="px-4 py-3 text-left font-medium">User</th>
+                      <th className="px-4 py-3 text-left font-medium">Email</th>
+                      <th className="px-4 py-3 text-left font-medium">Status</th>
+                      <th className="px-4 py-3 text-left font-medium">Role</th>
+                      <th className="px-4 py-3 text-left font-medium">Team</th>
+                      <th className="px-4 py-3 text-right font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F4F4F4]">
+                    {users.map((u) => (
+                      <tr key={u.id} className="hover:bg-[#F7F8FA] transition-colors">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-7 h-7 rounded-lg bg-primary-light text-[#0038BC] text-sm font-medium flex items-center justify-center shrink-0">
+                              {u.name.charAt(0)}
+                            </div>
+                            <div>
+                              <p className="text-sm text-[#111111]">{u.name}</p>
+                              <p className="text-xs text-[#A0A0A0]">@{u.username}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-sm text-slate-500">{u.email}</td>
+                        <td className="px-4 py-3">
+                          <span className={`text-xs px-2 py-0.5 rounded-md font-medium ${STATUS_STYLES[u.status] ?? STATUS_STYLES.INACTIVE}`}>{u.status}</span>
+                        </td>
+                        <td className="px-4 py-3">
+                          {canAdmin && u.id !== self?.id ? (
+                            <Select value={u.role} onChange={(e) => updateRole(u.id, e.target.value as Role)} className="px-2 py-1 text-xs">
+                              {Object.values(Role).map((r) => <option key={r} value={r}>{r}</option>)}
+                            </Select>
+                          ) : <span className="text-xs text-slate-500">{u.role}</span>}
+                        </td>
+                        <td className="px-4 py-3">
+                          {canAdmin ? (
+                            <Select value={u.teamId ?? "none"} onChange={(e) => updateTeam(u.id, e.target.value)} className="px-2 py-1 text-xs">
+                              <option value="none">No team</option>
+                              {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                            </Select>
+                          ) : <span className="text-xs text-slate-500">{teams.find((t) => t.id === u.teamId)?.name ?? "—"}</span>}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-2">
+                            {u.id !== self?.id ? (
+                              <>
+                                {u.status !== UserStatus.APPROVED && (
+                                  <Button onClick={() => updateStatus(u.id, UserStatus.APPROVED)} variant="primary" size="sm">
+                                    <ShieldCheck className="w-3.5 h-3.5" /> Approve
+                                  </Button>
+                                )}
+                                {u.status === UserStatus.APPROVED && (
+                                  <Button onClick={() => updateStatus(u.id, UserStatus.INACTIVE)} variant="outline" size="sm">Deactivate</Button>
+                                )}
+                                {u.status === UserStatus.PENDING && (
+                                  <Button onClick={() => updateStatus(u.id, UserStatus.REJECTED)} variant="danger" size="sm">Deny</Button>
+                                )}
+                                {canAdmin && (
+                                  <button
+                                    onClick={() => deleteUser(u.id, u.name)}
+                                    className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                                    title="Delete user"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </>
+                            ) : <span className="text-xs text-[#A0A0A0]">You</span>}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {users.length === 0 && (
+                      <tr><td colSpan={6} className="px-4 py-12 text-center text-sm text-[#A0A0A0]">No users found.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
         </>
-      ))}
+      )}
 
       {tab === "invitations" && (
-        <div className="grid items-start gap-4 lg:grid-cols-5">
-          <Card icon={Link} title="Invite someone" note="Links work for 7 days" className="lg:col-span-2"><InviteForm teams={teams} onCreated={() => invitations.refetch()} /></Card>
-          <Card icon={UserCheck} title="Invitations" className="lg:col-span-3" flush>
-            {invitations.isLoading ? <div className="p-5"><SkeletonRows rows={3} /></div> : invitations.error ? <div className="p-5"><Alert message={invitations.error.message} /></div> : !invitations.data?.length ? <EmptyState icon={Link} title="No invitations yet" subtitle="Links you create appear here." /> : (
-              <ul className="divide-y divide-line">{invitations.data.map((i) => <InvitationRow key={i.id} invitation={i} onChanged={() => invitations.refetch()} />)}</ul>
+        <div className="space-y-4">
+          <div className="bg-white border border-[#E8E8E8] rounded-xl p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <Link className="w-3.5 h-3.5 text-[#0038BC]" />
+              <p className="text-sm font-medium text-[#111111]">Generate invitation link</p>
+            </div>
+            <form onSubmit={createInvite} className="space-y-3">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Role</label>
+                  <Select value={invRole} onChange={(e) => setInvRole(e.target.value as Role)}>
+                    {Object.values(Role).map((r) => <option key={r} value={r}>{r}</option>)}
+                  </Select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Team</label>
+                  <Select value={invTeam} onChange={(e) => setInvTeam(e.target.value)}>
+                    <option value="">No team</option>
+                    {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </Select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Uses</label>
+                  <Select value={invLimit} onChange={(e) => setInvLimit(Number(e.target.value))}>
+                    <option value={1}>1 use</option><option value={5}>5 uses</option>
+                    <option value={10}>10 uses</option><option value={0}>Unlimited</option>
+                  </Select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Plan</label>
+                  <Select value={invPlan} onChange={(e) => setInvPlan(e.target.value as any)}>
+                    <option>Free</option><option>Paid</option><option>Enterprise</option>
+                  </Select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Email (optional)</label>
+                <input type="email" value={invEmail} onChange={(e) => setInvEmail(e.target.value)} placeholder="recruit@company.com"
+                  className="w-full px-3 py-2 border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC]" />
+              </div>
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" size="sm">
+                  <Sparkles className="w-3.5 h-3.5" /> Generate 7-day link
+                </Button>
+              </div>
+            </form>
+          </div>
+
+          <div className="bg-white border border-[#E8E8E8] rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#E8E8E8] bg-[#F7F8FA] flex items-center justify-between">
+              <p className="text-sm font-medium text-[#111111]">Invitations</p>
+              <span className="text-xs text-slate-500">{invites.length} total</span>
+            </div>
+            {invLoading ? (
+              <Spinner size="sm" className="py-8" />
+            ) : invites.length === 0 ? (
+              <EmptyState icon={Link} title="No invitations yet" className="py-10" />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-[#F7F8FA] border-b border-[#E8E8E8] text-xs text-slate-500">
+                      <th className="px-4 py-3 text-left font-medium">Token</th>
+                      <th className="px-4 py-3 text-left font-medium">Role / Team</th>
+                      <th className="px-4 py-3 text-left font-medium">Usage</th>
+                      <th className="px-4 py-3 text-left font-medium">Expires</th>
+                      <th className="px-4 py-3 text-right font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F4F4F4]">
+                    {invites.map((inv) => {
+                      const expired = new Date(inv.expiresAt) < new Date() || inv.status !== "active";
+                      return (
+                        <tr key={inv.id} className={`hover:bg-[#F7F8FA] transition-colors ${expired ? "opacity-50" : ""}`}>
+                          <td className="px-4 py-3">
+                            <code className="text-xs bg-[#F4F4F4] px-2 py-0.5 rounded font-mono">{inv.id}</code>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs bg-primary-light text-[#0038BC] px-2 py-0.5 rounded-md">{inv.role}</span>
+                              {inv.teamName && <span className="text-xs bg-accent-light text-[#9a5b00] px-2 py-0.5 rounded-md">{inv.teamName}</span>}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-sm text-slate-500">{inv.usedCount} / {inv.usedLimit === 0 ? "∞" : inv.usedLimit}</td>
+                          <td className="px-4 py-3">
+                            {expired ? (
+                              <span className="flex items-center gap-1 text-xs text-red-600"><Clock className="w-3 h-3" />Expired</span>
+                            ) : (
+                              <span className="text-xs text-slate-500">{new Date(inv.expiresAt).toLocaleDateString()}</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center justify-end gap-2">
+                              {!expired && (
+                                <>
+                                  <button onClick={() => copyLink(inv.id)} className="flex items-center gap-1 text-xs text-[#0038BC] hover:underline">
+                                    {copied === inv.id ? <><Check className="w-3 h-3" />Copied</> : <><Copy className="w-3 h-3" />Copy</>}
+                                  </button>
+                                  <button onClick={() => revokeInvite(inv.id)} className="p-1 text-red-500 hover:bg-red-50 rounded transition-colors">
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
-          </Card>
+          </div>
         </div>
       )}
     </div>
-  );
-}
-
-function MemberActions({ user, onChanged }: { user: User; onChanged: () => Promise<unknown> }) {
-  const self = useUIStore((s) => s.user);
-  const [busy, setBusy] = useState(false);
-  if (!self || self.id === user.id) return <p className="text-xs font-medium text-muted lg:text-right">You</p>;
-  if (!canManageUser(self.role, user.role)) return <span />;
-
-  const run = async (action: () => Promise<unknown>, message: string) => {
-    setBusy(true);
-    try { await action(); await onChanged(); notify(message); } catch (e) { notifyError(e); } finally { setBusy(false); }
-  };
-  const setStatus = (status: UserStatus, message: string) => run(() => apiSend(`/api/users/${user.id}/status`, "PUT", { status }), message);
-  const deactivate = async () => { if (await askToConfirm({ title: `Deactivate ${user.name}?`, body: "They will be signed out and can't sign in until someone activates them again. Their work stays.", action: "Deactivate" })) await setStatus(UserStatus.INACTIVE, `${user.name} was deactivated.`); };
-  const deny = async () => { if (await askToConfirm({ title: `Deny ${user.name}?`, body: "They won't be able to sign in. You can still approve them later.", action: "Deny" })) await setStatus(UserStatus.REJECTED, `${user.name} was denied.`); };
-  const remove = async () => { if (await askToConfirm({ title: `Delete ${user.name}?`, body: "The account is deleted for good. This can't be undone. To keep it, deactivate it instead.", action: "Delete account" })) await run(() => apiSend(`/api/users/${user.id}`, "DELETE"), `${user.name} was deleted.`); };
-
-  return (
-    <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-      {user.status === UserStatus.APPROVED
-        ? <Button variant="outline" size="sm" disabled={busy} onClick={deactivate}>Deactivate</Button>
-        : <Button variant="secondary" size="sm" disabled={busy} onClick={() => setStatus(UserStatus.APPROVED, `${user.name} can now sign in.`)}>{user.status === UserStatus.INACTIVE ? "Activate" : "Approve"}</Button>}
-      {user.status === UserStatus.PENDING && <Button variant="outline" size="sm" disabled={busy} onClick={deny}>Deny</Button>}
-      {isAdmin(self) && <IconButton icon={Trash2} label={`Delete ${user.name}`} danger disabled={busy} onClick={remove} />}
-    </div>
-  );
-}
-
-function InvitationRow({ invitation: i, onChanged }: { invitation: Invitation; onChanged: () => Promise<unknown> }) {
-  const over = i.status !== "active" || new Date(i.expiresAt) < new Date();
-  const revoke = async () => {
-    if (!(await askToConfirm({ title: "Revoke this invitation?", body: "The link stops working at once. People who already joined keep their accounts.", action: "Revoke" }))) return;
-    try { await apiSend(`/api/invitations/${i.id}/revoke`, "POST"); await onChanged(); notify("Invitation revoked."); } catch (e) { notifyError(e); }
-  };
-  return (
-    <li className="flex items-center gap-3 px-5 py-3">
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-2"><span className="font-medium">{roleLabel(i.role)}{i.teamName && ` in ${i.teamName}`}</span><Badge tone={over ? "neutral" : "success"}>{i.status === "used_up" ? "Used" : over ? "Ended" : "Active"}</Badge></p>
-        <p className="mt-0.5 text-xs break-words text-muted" title={formatDateTime(i.expiresAt)}>{i.email && `${i.email} · `}Used {i.usedCount} of {i.usedLimit || "unlimited"} · {over ? "Ended" : "Until"} {formatDay(i.expiresAt)}</p>
-      </div>
-      {!over && <span className="flex"><IconButton icon={Copy} label="Copy link" onClick={() => copyInviteLink(i.id)} /><IconButton icon={X} label="Revoke invitation" danger onClick={revoke} /></span>}
-    </li>
   );
 }

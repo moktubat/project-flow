@@ -1,49 +1,74 @@
 import React from "react";
-import { cx } from "../../lib/cx.js";
 
-type Variant = "primary" | "secondary" | "outline" | "ghost" | "danger";
-
-const VARIANTS: Record<Variant, string> = {
-  primary: "bg-primary-700 text-white hover:bg-primary-800",
-  secondary: "border border-primary bg-surface text-primary-800 hover:bg-primary-100",
-  outline: "border border-edge bg-surface text-ink hover:bg-surface-muted",
-  ghost: "text-ink hover:bg-surface-muted",
-  danger: "bg-danger-600 text-white hover:bg-danger-700",
-};
-const SIZES = { sm: "h-8 px-3 text-xs gap-1.5", md: "h-9 px-4 text-sm gap-2", lg: "h-11 px-4 text-sm gap-2" };
-
-interface ButtonProps extends React.ComponentProps<"button"> {
-  variant?: Variant;
-  size?: keyof typeof SIZES;
+interface ButtonProps extends React.DetailedHTMLProps<React.ButtonHTMLAttributes<HTMLButtonElement>, HTMLButtonElement> {
+  variant?: "primary" | "secondary" | "danger" | "warning" | "outline" | "ghost";
+  size?: "sm" | "md" | "lg";
   isLoading?: boolean;
+  children?: React.ReactNode;
+  [key: string]: any;
 }
 
-export function Button({ children, variant = "primary", size = "md", isLoading, className, disabled, ...props }: ButtonProps) {
+export function Button({
+  children,
+  variant = "primary",
+  size = "md",
+  isLoading,
+  className = "",
+  disabled,
+  ...props
+}: ButtonProps) {
+  const base =
+    "inline-flex items-center justify-center font-medium rounded-lg transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed select-none";
+
+  const variants: Record<string, string> = {
+    primary:
+      "bg-[#0038BC] text-white hover:bg-[#002fa3] focus-visible:outline-[#0038BC] shadow-sm",
+    secondary:
+      "bg-[#EF8F00] text-white hover:bg-[#d67f00] focus-visible:outline-[#EF8F00] shadow-sm",
+    danger:
+      "bg-red-600 text-white hover:bg-red-700 focus-visible:outline-red-600 shadow-sm",
+    warning:
+      "bg-[#EF8F00] text-white hover:bg-[#d67f00] focus-visible:outline-[#EF8F00] shadow-sm",
+    outline:
+      "border border-[#D0D0D0] bg-white text-[#3D3D3D] hover:bg-[#F4F4F4] focus-visible:outline-[#0038BC]",
+    ghost:
+      "bg-transparent text-[#525252] hover:bg-[#F4F4F4] focus-visible:outline-[#0038BC]",
+  };
+
+  const sizes: Record<string, string> = {
+    sm: "px-3 py-1.5 text-xs gap-1.5",
+    md: "px-4 py-2 text-sm gap-2",
+    lg: "px-5 py-2.5 text-sm gap-2",
+  };
+
   return (
     <button
       disabled={disabled || isLoading}
-      aria-busy={isLoading || undefined}
-      className={cx("inline-flex shrink-0 items-center justify-center rounded-control font-medium whitespace-nowrap transition-colors duration-150 select-none disabled:opacity-50", VARIANTS[variant], SIZES[size], className)}
+      className={`${base} ${variants[variant]} ${sizes[size]} ${className}`}
       {...props}
     >
-      {isLoading && <span aria-hidden="true" className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+      {isLoading && (
+        <svg
+          className="animate-spin h-3.5 w-3.5 shrink-0"
+          fill="none"
+          viewBox="0 0 24 24"
+        >
+          <circle
+            className="opacity-25"
+            cx="12"
+            cy="12"
+            r="10"
+            stroke="currentColor"
+            strokeWidth="4"
+          />
+          <path
+            className="opacity-75"
+            fill="currentColor"
+            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+          />
+        </svg>
+      )}
       {children}
-    </button>
-  );
-}
-
-/** A button that shows only an icon. The label is required: it is read out and shown as a tooltip. */
-export function IconButton({ icon: Icon, label, danger, isLoading, className, disabled, ...props }: { icon: React.ElementType; label: string; danger?: boolean; isLoading?: boolean } & Omit<React.ComponentProps<"button">, "children">) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={disabled || isLoading}
-      className={cx("inline-flex size-9 shrink-0 items-center justify-center rounded-control text-muted transition-colors duration-150 disabled:opacity-50", danger ? "hover:bg-danger-100 hover:text-danger-700" : "hover:bg-surface-muted hover:text-ink", className)}
-      {...props}
-    >
-      {isLoading ? <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Icon className="size-4" aria-hidden="true" />}
     </button>
   );
 }

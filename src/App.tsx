@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useUIStore } from "./store/ui-store.js";
 import { installFetchInterceptor } from "./lib/fetch-interceptor.js";
 import { useNotificationPolling } from "./hooks/useNotificationPolling.js";
@@ -15,7 +15,6 @@ import { TeamsView } from "./components/views/TeamsView.js";
 import { UsersApprovalView } from "./components/views/UsersApprovalView.js";
 import { NotificationsView } from "./components/views/NotificationsView.js";
 import TrashBinView from "./components/views/TrashBinView.js";
-import { Feedback } from "./components/ui/Feedback.js";
 import { ToastNotificationManager } from "./components/layout/ToastNotificationManager.js";
 import { ForgotPasswordView } from "./components/views/ForgotPasswordView.js";
 
@@ -25,6 +24,8 @@ export default function App() {
   const user = useUIStore((s) => s.user);
   const currentPath = useUIStore((s) => s.currentPath);
   const setSession = useUIStore((s) => s.setSession);
+  const sidebarOpen = useUIStore((s) => s.sidebarOpen);
+  const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
 
   useNotificationPolling();
 
@@ -53,10 +54,6 @@ export default function App() {
       window.removeEventListener("drop", prevent);
     };
   }, []);
-
-  // A new page starts at its top.
-  const main = useRef<HTMLElement>(null);
-  useEffect(() => { main.current?.scrollTo(0, 0); }, [currentPath]);
 
   if (!user) {
     if (currentPath === "forgot-password" || currentPath === "reset-password") return <ForgotPasswordView />;
@@ -88,17 +85,23 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-dvh overflow-hidden">
-      <a href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }} className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-control focus:bg-surface focus:px-4 focus:py-2 focus:font-medium">Skip to content</a>
+    <div className="flex h-screen bg-[#F7F8FA] font-sans overflow-hidden antialiased">
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 z-30 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden lg:pl-60">
         <Navbar />
-        <main id="main" ref={main} tabIndex={-1} className="flex-1 overflow-y-auto px-4 py-6 pb-16 sm:p-[30px]">
-          <div key={currentPath} className="mx-auto max-w-[1100px] animate-rise">{renderView()}</div>
+        <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 pb-16 focus:outline-none">
+          <div className="max-w-7xl mx-auto">
+            {renderView()}
+          </div>
         </main>
       </div>
       <ToastNotificationManager />
-      <Feedback />
     </div>
   );
 }

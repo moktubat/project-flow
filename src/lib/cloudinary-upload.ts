@@ -19,8 +19,6 @@ export async function uploadFileToCloudinary(file: File): Promise<{ url: string;
     form.append("signature", sig.signature);
     form.append("folder", sig.folder ?? "projectflow_workspace");
 
-    if (sig.allowedFormats) form.append("allowed_formats", sig.allowedFormats);
-
     const uploadRes = await fetch(`https://api.cloudinary.com/v1_1/${sig.cloudName}/auto/upload`, {
         method: "POST",
         body: form,

@@ -1,23 +1,39 @@
-import { DndContext, DragOverlay } from "@dnd-kit/core";
-import { Task, Team, User } from "../../types/index.js";
-import { useDragDropBoard, BOARD_STATUSES } from "../../hooks/useDragDropBoard.js";
-import { KanbanCard } from "./KanbanCard.js";
+import { Task, User } from "../../types/index.js";
 import { KanbanColumn } from "./KanbanColumn.js";
+import { KanbanCard } from "./KanbanCard.js";
+import { useDragDropBoard, BOARD_STATUSES } from "../../hooks/useDragDropBoard.js";
+import { BoardWrapper } from "../board/BoardWrapper.js";
 
-/** Tasks by status, as columns or (asRows) as a list. Both can be reordered by dragging. */
-export function KanbanBoard({ tasks, users, teams, onTaskUpdated, asRows }: { tasks: Task[]; users: User[]; teams: Team[]; onTaskUpdated: () => void; asRows?: boolean }) {
-  const { localTasks, activeTask, contextProps } = useDragDropBoard(tasks, onTaskUpdated);
-  const target = activeTask && localTasks.find((t) => t.id === activeTask.id)?.status;
+interface KanbanBoardProps {
+  tasks: Task[];
+  users: User[];
+  onTaskUpdated: (taskId?: string, newStatus?: string) => void;
+}
+
+export function KanbanBoard({ tasks, users, onTaskUpdated }: KanbanBoardProps) {
+  const board = useDragDropBoard(tasks, onTaskUpdated);
+
   return (
-    <DndContext {...contextProps}>
-      <div className={asRows ? "space-y-3" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-4"}>
-        {BOARD_STATUSES.map((status) => (
-          <KanbanColumn key={status} status={status} tasks={localTasks.filter((t) => t.status === status && !t.deleted)} users={users} teams={teams} isTarget={target === status} asRows={asRows} />
+    <BoardWrapper
+      {...board}
+      users={users}
+      renderOverlay={(task, u) => (
+        <div className="rotate-2 opacity-95 shadow-2xl">
+          <KanbanCard task={task} users={u} isDragOverlay />
+        </div>
+      )}
+    >
+      <div className="flex flex-col lg:flex-row gap-4 overflow-x-auto pb-2">
+        {BOARD_STATUSES.map((col) => (
+          <KanbanColumn
+            key={col}
+            status={col}
+            tasks={board.localTasks.filter((t) => t.status === col && !t.deleted)}
+            users={users}
+            isAnyDragging={!!board.activeTask}
+          />
         ))}
       </div>
-      <DragOverlay dropAnimation={{ duration: 150, easing: "ease-out" }}>
-        {activeTask && <KanbanCard task={activeTask} users={users} teams={teams} isDragOverlay isRow={asRows} />}
-      </DragOverlay>
-    </DndContext>
+    </BoardWrapper>
   );
 }
