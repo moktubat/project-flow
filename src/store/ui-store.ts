@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { User, Notification } from "../types/index.js";
+import { queryClient } from "../lib/query-client.js";
+import { notify } from "./feedback-store.js";
 
 interface UIState {
   user: User | null;
@@ -8,7 +10,10 @@ interface UIState {
   sidebarOpen: boolean;
 
   setSession: (user: User | null) => void;
+  /** Clears this browser only. Used when the server says the session is over. */
   logout: () => void;
+  /** Ends the session on the server, then clears this browser. */
+  signOut: (everywhere?: boolean) => Promise<void>;
   setPath: (path: string) => void;
   navigate: (path: string) => void;
   setNotifications: (notifs: Notification[]) => void;
@@ -35,6 +40,9 @@ export const useUIStore = create<UIState>((set) => ({
 
   setSession: (user) => {
     if (user) {
+      // Keep only what the pages show. Older versions of the server sent the password hash too.
+      const { id, name, username, email, role, status, teamId, createdAt } = user;
+      user = { id, name, username, email, role, status, teamId, createdAt };
       localStorage.setItem("projectflow_user", JSON.stringify(user));
     } else {
       localStorage.removeItem("projectflow_user");
@@ -44,8 +52,21 @@ export const useUIStore = create<UIState>((set) => ({
 
   logout: () => {
     localStorage.removeItem("projectflow_user");
+    // The next person on this browser must not see what was loaded for this one.
+    queryClient.clear();
     set({ user: null, currentPath: "login", notifications: [], sidebarOpen: false });
     window.location.hash = "#/login";
+  },
+
+  signOut: async (everywhere = false) => {
+    try {
+      const res = await fetch(everywhere ? "/api/auth/logout-all" : "/api/auth/logout", { method: "POST", credentials: "include" });
+      if (!res.ok && res.status !== 401) throw new Error();
+    } catch {
+      notify("You are still signed in, because the server could not be reached. Please try again.", "error");
+      return;
+    }
+    useUIStore.getState().logout();
   },
 
   setPath: (path) => set({ currentPath: path }),

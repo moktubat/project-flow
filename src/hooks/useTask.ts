@@ -19,11 +19,25 @@ export function useTask(taskId?: string) {
       fallbackError: "Failed to update task.",
     },
     {
+      // Saves are sent one after another, so quick edits reach the server in the order they were made.
+      mutationKey: ["update-task", taskId],
+      scope: { id: `task-${taskId}` },
+      // The change shows at once, and goes back if the server refuses it.
+      onMutate: async (change) => {
+        const before = queryClient.getQueryData<Task>(["task", taskId]);
+        if (before) queryClient.setQueryData(["task", taskId], { ...before, ...change });
+        await queryClient.cancelQueries({ queryKey: ["task", taskId] }, { revert: false });
+        return { before };
+      },
+      onError: (_error, _change, context) => {
+        const before = (context as { before?: Task } | undefined)?.before;
+        if (before) queryClient.setQueryData(["task", taskId], before);
+        queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+      },
       onSuccess: (updated) => {
-        queryClient.setQueryData(["task", taskId], updated);
-        if ((updated as any).projectId) {
-          queryClient.invalidateQueries({ queryKey: ["tasks", (updated as any).projectId] });
-        }
+        // An answer to an earlier edit must not undo a later one that is still being saved.
+        if (queryClient.isMutating({ mutationKey: ["update-task", taskId] }) <= 1) queryClient.setQueryData(["task", taskId], updated);
+        queryClient.invalidateQueries({ queryKey: ["tasks"] });
       },
     }
   );
@@ -39,7 +53,10 @@ export function useTask(taskId?: string) {
       fallbackError: "Failed to log time.",
     },
     {
-      onSuccess: () => queryClient.invalidateQueries({ queryKey: ["task", taskId] }),
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+        queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      },
     }
   );
 

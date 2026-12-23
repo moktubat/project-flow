@@ -1,11 +1,24 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { Upload } from "lucide-react";
-export function Dropzone({ onFile, accept = "image/*", children, className = "" }: { onFile: (file: File) => void; accept?: string; children?: React.ReactNode; className?: string; }) {
-    const inputRef = useRef<HTMLInputElement>(null);
-    return (
-        <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) onFile(f); }} onClick={() => inputRef.current?.click()} className={`border-2 border-dashed border-[#D0D0D0] rounded-xl p-6 text-center cursor-pointer hover:border-[#0038BC] transition-colors ${className}`}>
-            <input ref={inputRef} type="file" accept={accept} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); if (inputRef.current) inputRef.current.value = ""; }} />
-            {children || <div className="flex flex-col items-center text-[#A0A0A0]"><Upload className="w-6 h-6 mb-2" /><span className="text-sm">Drop or click to upload</span></div>}
-        </div>
-    );
+import { cx } from "../../lib/cx.js";
+
+export function Dropzone({ onFile, accept = "image/*", children, className, label = "Choose a file" }: { onFile: (file: File) => void; accept?: string; children?: React.ReactNode; className?: string; label?: string }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={label}
+        onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files?.[0]; if (f) onFile(f); }}
+        onClick={() => inputRef.current?.click()}
+        className={cx("block w-full rounded-tile border border-dashed p-6 text-center text-sm transition-colors", over ? "border-primary bg-primary-100" : "border-edge bg-surface-muted hover:border-muted", className)}
+      >
+        {children || <span className="flex flex-col items-center text-muted"><Upload className="mb-2 size-5" aria-hidden="true" />Drop a file here, or click to choose one</span>}
+      </button>
+      <input ref={inputRef} type="file" accept={accept} hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
+    </>
+  );
 }

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { Input } from "../ui/Input.js";
 import { Button } from "../ui/Button.js";
-import { AlertCircle, CheckCircle2, ArrowLeft, KeyRound } from "lucide-react";
+import { AuthLayout } from "../layout/AuthLayout.js";
 import { Alert } from "../ui/Alert.js";
 
 export function ForgotPasswordView() {
@@ -56,55 +56,28 @@ export function ForgotPasswordView() {
         finally { setIsLoading(false); }
     };
 
+    if (success) {
+        return (
+            <AuthLayout title={isResetMode ? "Password changed" : "Check your email"} note={success}>
+                <Button size="lg" className="w-full" onClick={() => navigate("login")}>Go to sign in</Button>
+            </AuthLayout>
+        );
+    }
+
     return (
-        <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-4">
-            <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
-                <div className="absolute -top-40 -right-40 w-96 h-96 bg-[#0038BC]/5 rounded-full blur-3xl" />
-                <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-[#EF8F00]/5 rounded-full blur-3xl" />
-            </div>
-            <div className="w-full max-w-sm relative">
-                <button onClick={() => navigate("login")} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-[#111111] mb-6 transition-colors">
-                    <ArrowLeft className="w-4 h-4" /> Back to sign in
-                </button>
-                <div className="text-center mb-6">
-                    <div className="inline-flex items-center justify-center w-12 h-12 bg-[#0038BC] rounded-xl mb-3">
-                        <KeyRound className="w-6 h-6 text-white" />
-                    </div>
-                    <h1 className="text-2xl font-bold text-[#111111]">{isResetMode ? "Set new password" : "Forgot password?"}</h1>
-                    <p className="text-sm text-slate-500 mt-1">
-                        {isResetMode ? "Enter your new password below." : "Enter your email and we'll send you a reset link."}
-                    </p>
-                </div>
-                <div className="bg-white rounded-2xl border border-[#E8E8E8] shadow-sm p-6">
-                    {success ? (
-                        <div className="text-center space-y-4 py-4">
-                            <div className="w-12 h-12 bg-green-50 border border-green-200 rounded-full flex items-center justify-center mx-auto">
-                                <CheckCircle2 className="w-6 h-6 text-green-600" />
-                            </div>
-                            <div>
-                                <p className="font-semibold text-[#111111]">Success!</p>
-                                <p className="text-sm text-slate-500 mt-1">{success}</p>
-                            </div>
-                            <Button variant="primary" className="w-full justify-center" onClick={() => navigate("login")}>Go to sign in</Button>
-                        </div>
-                    ) : (
-                        <form onSubmit={isResetMode ? handleResetSubmit : handleForgotSubmit} className="space-y-4">
-                            <Alert type="error" message={error} />
-                            {!isResetMode ? (
-                                <Input id="forgot-email" label="Work email" type="email" placeholder="jane@company.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
-                            ) : (
-                                <>
-                                    <Input id="reset-pass" label="New password" type="password" placeholder="At least 8 characters" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
-                                    <Input id="reset-confirm" label="Confirm new password" type="password" placeholder="Re-enter password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
-                                </>
-                            )}
-                            <Button type="submit" variant="primary" className="w-full justify-center py-2.5" isLoading={isLoading}>
-                                {isResetMode ? "Reset password" : "Send reset link"}
-                            </Button>
-                        </form>
-                    )}
-                </div>
-            </div>
-        </div>
+        <AuthLayout title={isResetMode ? "Choose a new password" : "Forgot your password?"} note={isResetMode ? "You will be signed out on every device." : "Enter your email address and we will send you a link to choose a new one."} back>
+            <form onSubmit={isResetMode ? handleResetSubmit : handleForgotSubmit} className="space-y-4">
+                <Alert message={error} />
+                {isResetMode ? (
+                    <>
+                        <Input id="reset-pass" label="New password" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} hint="At least 8 characters." autoComplete="new-password" minLength={8} required />
+                        <Input id="reset-confirm" label="New password again" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} autoComplete="new-password" required />
+                    </>
+                ) : (
+                    <Input id="forgot-email" label="Work email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" autoFocus required />
+                )}
+                <Button type="submit" size="lg" className="w-full" isLoading={isLoading}>{isResetMode ? "Change password" : "Send reset link"}</Button>
+            </form>
+        </AuthLayout>
     );
 }

@@ -1,21 +1,21 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { useApiQuery, useApiMutation } from "../lib/query-hooks.js";
-import { Task } from "../types/index.js";
+import { useApiMutation } from "../lib/query-hooks.js";
+import { fetchAll } from "../lib/api.js";
+import { Task, TaskDependency } from "../types/index.js";
+
+/** What a create request sends. The server gives each dependency its id. */
+type NewTask = Omit<Partial<Task>, "dependencies"> & { dependencies?: Omit<TaskDependency, "id">[] };
 
 export function useTasks(projectId?: string) {
   const queryClient = useQueryClient();
 
-  const query = useApiQuery<Task[]>(
-    ["tasks", projectId],
-    projectId ? `/api/tasks?projectId=${projectId}` : "/api/tasks",
-    {
-      fallbackError: "Failed to load tasks.",
-      select: (json) => json.data ?? json,
-    }
-  );
+  const query = useQuery<Task[]>({
+    queryKey: ["tasks", projectId],
+    queryFn: () => fetchAll<Task>(projectId ? `/api/tasks?projectId=${projectId}` : "/api/tasks", "Failed to load tasks."),
+  });
 
-  const createMutation = useApiMutation<Partial<Task>, Task>(
+  const createMutation = useApiMutation<NewTask, Task>(
     {
       url: "/api/tasks",
       method: "POST",
@@ -23,7 +23,7 @@ export function useTasks(projectId?: string) {
       fallbackError: "Failed to create task.",
     },
     {
-      onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
     }
   );
 

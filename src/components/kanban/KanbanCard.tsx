@@ -1,140 +1,58 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import React from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Task, User } from "../../types/index.js";
+import { Calendar, Clock, GitMerge } from "lucide-react";
+import { Task, Team, User } from "../../types/index.js";
 import { useUIStore } from "../../store/ui-store.js";
-import { Clock, Calendar, GitMerge } from "lucide-react";
-import { CATEGORY_STYLES, PRIORITY_STYLES } from "@/src/lib/badge-styles.js";
+import { assigneeNames } from "../../hooks/usePeople.js";
+import { cx } from "../../lib/cx.js";
+import { formatDay, formatHours, isOverdue } from "../../lib/format.js";
+import { AvatarGroup } from "../ui/Avatar.js";
+import { PriorityBadge } from "../ui/Badge.js";
 
-interface KanbanCardProps {
-  task: Task;
-  users: User[];
-  isDragOverlay?: boolean;
-}
+interface KanbanCardProps { task: Task; users: User[]; teams: Team[]; isDragOverlay?: boolean; isRow?: boolean }
 
-export function KanbanCard({ task, users, isDragOverlay = false }: KanbanCardProps) {
+/** A task on the board, or as a row in the list. Drag it, or press Space and use the arrow keys. */
+export function KanbanCard({ task, users, teams, isDragOverlay, isRow }: KanbanCardProps) {
   const navigate = useUIStore((s) => s.navigate);
-  const logged = task.timeLogs.reduce((s, l) => s + l.hours, 0);
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: isDragOverlay });
+  const logged = task.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+  const late = isOverdue(task.dueDate, task.status);
 
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: task.id, disabled: isDragOverlay });
-
-  const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.35 : 1,
-    zIndex: isDragging ? 999 : undefined,
-  };
-
-  const getUserInitial = (id: string) => {
-    const user = users.find((u) => u.id === id);
-    return user ? user.name.charAt(0).toUpperCase() : "?";
-  };
-
-  const getUserName = (id: string) => {
-    const user = users.find((u) => u.id === id);
-    return user ? user.name : "Unknown";
-  };
-
-  const handleClick = (e: React.MouseEvent) => {
-    if (!isDragging && !isDragOverlay) {
-      navigate(`tasks/${task.id}`);
-    }
-  };
+  const title = <a href={`#/tasks/${task.id}`} draggable={false} className="font-medium break-words hover:underline">{task.title}</a>;
+  const meta = (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-muted">
+      <span className={cx("flex items-center gap-1", late && "text-danger-700")}><Calendar className="size-3" aria-hidden="true" />{late ? "Overdue: " : <span className="sr-only">Due </span>}{formatDay(task.dueDate)}</span>
+      <span className="flex items-center gap-1" title="Logged / estimated"><Clock className="size-3" aria-hidden="true" />{formatHours(logged)} / {formatHours(task.estimatedHours)}</span>
+      {!!task.dependencies?.length && <span className="flex items-center gap-1" title="Blockers"><GitMerge className="size-3" aria-hidden="true" />{task.dependencies.length}<span className="sr-only"> blockers</span></span>}
+    </div>
+  );
+  const people = <AvatarGroup people={assigneeNames(task.assignees, users, teams)} max={3} />;
 
   return (
     <div
-      ref={setNodeRef}
-      style={style}
+      ref={(el) => { setNodeRef(el); setActivatorNodeRef(el); }}
+      style={{ transform: CSS.Transform.toString(transform), transition } as React.CSSProperties}
       {...attributes}
       {...listeners}
-      onClick={handleClick}
-      className={`
-        bg-white border border-[#E8E8E8] rounded-lg p-3.5
-        cursor-grab active:cursor-grabbing select-none
-        hover:border-[#0038BC]/30 hover:shadow-sm
-        transition-all duration-100 group
-        ${isDragging ? "shadow-lg ring-2 ring-[#0038BC]/20" : ""}
-        ${isDragOverlay ? "shadow-2xl ring-2 ring-[#0038BC]/30 cursor-grabbing" : ""}
-      `}
+      role="group"
+      aria-label={task.title}
+      onClick={(e) => { if (!isDragging && !(e.target as HTMLElement).closest("a")) navigate(`tasks/${task.id}`); }}
+      className={cx("cursor-grab touch-manipulation rounded-tile bg-surface p-3 select-none", isDragging && "opacity-40", isDragOverlay ? "cursor-grabbing shadow-float" : "hover:bg-surface/60", isRow && "sm:flex sm:items-center sm:gap-4")}
     >
-      {/* Top row */}
-      <div className="flex items-center justify-between mb-2.5">
-        <span className={`text-xs px-2 py-0.5 rounded-md font-medium ${CATEGORY_STYLES[task.category] ?? CATEGORY_STYLES.Others}`}>
-          {task.category}
-        </span>
-        <span className={`text-xs px-2 py-0.5 rounded-md font-medium ${PRIORITY_STYLES[task.priority] ?? PRIORITY_STYLES.Low}`}>
-          {task.priority}
-        </span>
-      </div>
-
-      {/* Title */}
-      <p className="text-sm font-medium text-[#111111] leading-snug mb-2.5 group-hover:text-[#0038BC] transition-colors">
-        {task.title}
-      </p>
-
-      {/* Meta */}
-      <div className="flex items-center gap-3 text-xs text-[#737373] mb-3">
-        <span className="flex items-center gap-1">
-          <Calendar className="w-3 h-3" />
-          {task.dueDate}
-        </span>
-        <span className="flex items-center gap-1">
-          <Clock className="w-3 h-3" />
-          {logged}h / {task.estimatedHours}h
-        </span>
-        {task.dependencies && task.dependencies.length > 0 && (
-          <span className="flex items-center gap-1 text-[#EF8F00]">
-            <GitMerge className="w-3 h-3" />
-            {task.dependencies.length}
-          </span>
-        )}
-      </div>
-
-      {/* Footer */}
-      <div className="flex items-center justify-between pt-2.5 border-t border-[#E8E8E8]">
-        <div className="flex -space-x-1.5">
-          {task.assignees.length > 0 ? (
-            task.assignees.map((a, i) =>
-              a.userId ? (
-                <div
-                  key={i}
-                  title={getUserName(a.userId)}
-                  className="w-6 h-6 rounded-full bg-[#e8edfb] border-2 border-white text-[#0038BC] text-xs font-medium flex items-center justify-center"
-                >
-                  {getUserInitial(a.userId)}
-                </div>
-              ) : (
-                <div
-                  key={i}
-                  title="Team"
-                  className="w-6 h-6 rounded-full bg-[#fef3dc] border-2 border-white text-[#EF8F00] text-xs font-medium flex items-center justify-center"
-                >
-                  T
-                </div>
-              )
-            )
-          ) : (
-            <span className="text-xs text-[#A0A0A0]">Unassigned</span>
-          )}
-        </div>
-        {task.projectName && (
-          <span className="text-xs text-[#A0A0A0] truncate max-w-[100px]">
-            {task.projectName}
-          </span>
-        )}
-      </div>
+      {isRow ? (
+        <>
+          <div className="min-w-0 flex-1 space-y-1">{title}{meta}</div>
+          <div className="mt-3 flex items-center justify-between gap-4 sm:mt-0"><PriorityBadge priority={task.priority} />{people}</div>
+        </>
+      ) : (
+        <>
+          <div className="mb-2 flex items-center justify-between gap-2"><span className="truncate text-xs font-medium text-muted">{task.category}</span><PriorityBadge priority={task.priority} /></div>
+          {title}
+          <div className="mt-2">{meta}</div>
+          <div className="mt-3">{people}</div>
+        </>
+      )}
     </div>
   );
 }
