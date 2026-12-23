@@ -6,3 +6,21 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Private data: the local data file holds accounts and password hashes
+server/store.json
+server/store.json.tmp
+uploads/
+backups/
+*.bak
+*.dump
+*.bson
+*.archive
+dump/
+
+# Keys and host settings
+*.pem
+*.key
+*.p12
+*.pfx
+.vercel/

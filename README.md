@@ -1,17 +1,23 @@
 # ProjectFlow
 
-ProjectFlow is a project management application built with Node.js, MongoDB, Cloudinary, Google Gemini, and Vercel.
+ProjectFlow is a web application for planning projects and tracking the work in them. Teams share projects, tasks, comments, files and hours, in workspaces that are kept apart from each other.
+
+## Features
+
+- Projects with stages, dates, members, files, a cover image and a health status that explains itself
+- Tasks as a list or a Kanban board with drag and drop, with subtasks, blockers, assignees, comments and images
+- Time tracking and a burndown chart
+- Teams, roles, invitations and approval of new members
+- Organizations and workspaces, with separate data for each workspace
+- Notifications in the app and by email, and password reset by email
+- Search, CSV export, trash with restore, and an activity log
+- Optional AI help with writing descriptions (Google Gemini)
 
 ## Prerequisites
 
-Before running the project, make sure you have:
-
-- Node.js (v20 or later)
-- npm or yarn
-- MongoDB Atlas database
-- Cloudinary account
-- Gmail account, for sending email (free)
-- Google Gemini API key
+- Node.js v20 or later, with npm
+- A MongoDB database, such as a free MongoDB Atlas cluster. You can try the app without one.
+- Optional: a Cloudinary account for file uploads, a Gmail account for sending email, and a Google Gemini API key for the AI help
 
 ---
 
@@ -20,8 +26,8 @@ Before running the project, make sure you have:
 Clone the repository:
 
 ```bash
-git clone https://github.com/your-username/projectflow.git
-cd projectflow
+git clone https://github.com/moktubat/ProjectFlow.git
+cd ProjectFlow
 ```
 
 Install dependencies:
@@ -40,7 +46,11 @@ Copy `.env.example` to `.env` and fill in your own values. The file explains eac
 cp .env.example .env
 ```
 
+Everything can stay as it is for a first try, except `SETUP_TOKEN`, which you need to create the first account.
+
 ### Creating the first Super Admin
+
+There is no default account and no default password.
 
 Nobody can sign up as Super Admin. While the workspace has no users at all, one can be created with the `SETUP_TOKEN` from your `.env`:
 
@@ -52,6 +62,22 @@ curl -X POST http://localhost:3000/api/auth/register -H "Content-Type: applicati
 Remove `SETUP_TOKEN` afterwards. Only a Super Admin can make someone else a Super Admin.
 
 > **Important:** Never commit your `.env` file or API keys to GitHub.
+
+---
+
+## Database
+
+**MongoDB (recommended, and needed in production)**
+
+1. Create a free cluster on [MongoDB Atlas](https://www.mongodb.com/atlas) and a database user with a strong password.
+2. Under Network Access, allow the address of your computer. Vercel has no fixed addresses, so a site there needs access from anywhere, protected by that password.
+3. Copy the connection string to `MONGODB_URI` in `.env`, with your user, password and a database name.
+
+The collections are created when the app first needs them.
+
+**Without MongoDB, for trying the app out**
+
+Leave `MONGODB_URI` empty. The app creates `server/store.json` and keeps its data there. That file holds accounts and password hashes, so Git ignores it: never commit or share it. Do not use it in production, because Vercel does not keep files.
 
 ---
 
@@ -127,7 +153,8 @@ Links in emails begin with `APP_URL`. A reset link works once, for 30 minutes, a
 | `PORT` | Server port |
 | `APP_URL` | Public URL of the deployed application |
 | `ALLOWED_ORIGINS` | Comma-separated list of CORS origins |
-| `SETUP_TOKEN` | One-time initialization token |
+| `SETUP_TOKEN` | Needed once, to create the first Super Admin |
+| `TRUST_PROXY` | How many proxies stand in front of the server, `0` without one. Vercel sets this itself |
 | `MONGODB_URI` | MongoDB Atlas connection string |
 | `CLOUDINARY_URL` | Cloudinary connection URL |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
@@ -147,39 +174,49 @@ Links in emails begin with `APP_URL`. A reset link works once, for 30 minutes, a
 
 ## Deployment
 
-The application is configured to be deployed on **Vercel**.
+The repository is ready for **Vercel**:
 
-Production URL:
+1. Import the repository in Vercel.
+2. Add the variables above under **Settings → Environment Variables**. `.env` is never uploaded. Leave out `PORT`, `TRUST_PROXY` and `NODE_ENV`.
+3. Set `APP_URL` and `ALLOWED_ORIGINS` to the public `https://` address of your site.
+4. Deploy, create the first Super Admin, then remove `SETUP_TOKEN` and deploy again.
 
-```
-https://projects-flow.vercel.app
-```
-
-Make sure all environment variables are configured in your deployment platform before deploying.
+On your own server, run `npm run build` and `npm start` with `NODE_ENV=production`, behind a proxy that provides HTTPS. Set `TRUST_PROXY` to the number of proxies.
 
 ---
 
 ## Security
 
 - Do **not** commit API keys or secrets.
-- Add `.env` to `.gitignore`.
+- `.env` and `server/store.json` are ignored by Git. Keep it that way.
 - Rotate any exposed credentials immediately if they have been shared publicly.
 - Use separate credentials for development and production.
+- Found a security problem? Please report it privately through the **Security** tab on GitHub, not in a public issue.
 
 ---
 
 ## Tech Stack
 
-- Node.js
-- Express.js
-- MongoDB Atlas
-- Cloudinary
-- Nodemailer (SMTP)
-- Google Gemini API
-- Vercel
+- **Front end:** React, TypeScript, Vite, Tailwind CSS, Zustand, TanStack Query
+- **Server:** Node.js, Express
+- **Data:** MongoDB with Mongoose
+- **Optional services:** Cloudinary (files), Nodemailer with SMTP (email), Google Gemini (AI)
+- **Hosting:** Vercel, or any server with Node.js
+
+---
+
+## Contributing
+
+1. Open an issue first for anything larger than a small fix.
+2. Fork the repository and create a branch.
+3. Make the change, with a test for new behaviour.
+4. Run `npm run lint`, `npm test` and `npm run build`. All three must pass.
+5. Open a pull request that says what changed and why.
+
+Use invented data in tests, issues and screenshots. Never include real names, addresses or keys.
 
 ---
 
 ## License
 
-This project is licensed under the MIT License.
+ProjectFlow is released under the [MIT License](LICENSE). The DM Sans font has [its own license](src/assets/fonts/DM-Sans-LICENSE.txt).
