@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { Input } from "../ui/Input.js";
 import { Button } from "../ui/Button.js";
-import { Briefcase } from "lucide-react";
+import { AuthLayout, authLink } from "../layout/AuthLayout.js";
 import { Alert } from "../ui/Alert.js";
 
 export function LoginView() {
@@ -10,7 +10,6 @@ export function LoginView() {
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   const setSession = useUIStore((s) => s.setSession);
   const navigate = useUIStore((s) => s.navigate);
@@ -18,6 +17,7 @@ export function LoginView() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    setError(null);
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
@@ -38,81 +38,17 @@ export function LoginView() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-4">
-      {/* Subtle background accent */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
-        <div className="absolute -top-40 -right-40 w-96 h-96 bg-[#0038BC]/5 rounded-full blur-3xl" />
-        <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-[#EF8F00]/5 rounded-full blur-3xl" />
-      </div>
-
-      <div className="w-full max-w-sm relative">
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-12 h-12 bg-[#0038BC] rounded-xl mb-4">
-            <Briefcase className="w-6 h-6 text-white" />
-          </div>
-          <h1 className="text-2xl font-bold text-[#111111]">ProjectFlow</h1>
-          <p className="text-sm text-slate-500 mt-1">Sign in to your workspace</p>
+    <AuthLayout title="Sign in" note="Welcome back. Sign in to your workspace.">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Alert message={error} />
+        <Input id="login-id" label="Username or email" value={usernameOrEmail} onChange={(e) => setUsernameOrEmail(e.target.value)} autoComplete="username" autoCapitalize="none" autoFocus required />
+        <div>
+          <Input id="login-pass" label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+          <p className="mt-2 text-right text-xs"><a href="#/forgot-password" className={authLink}>Forgot your password?</a></p>
         </div>
-
-        {/* Card */}
-        <div className="bg-white rounded-2xl border border-[#E8E8E8] shadow-sm p-6">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <Alert type="error" message={error} />
-            <Alert type="success" message={success} />
-
-            <Input
-              id="login-id"
-              label="Username or email"
-              placeholder="Enter your username or email"
-              value={usernameOrEmail}
-              onChange={(e) => setUsernameOrEmail(e.target.value)}
-              autoComplete="username"
-              required
-            />
-            <Input
-              id="login-pass"
-              label="Password"
-              type="password"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-
-            <div className="mt-3 text-right">
-              <button
-                type="button"
-                onClick={() => navigate("forgot-password")}
-                className="text-sm text-[#0038BC] font-medium hover:underline"
-              >
-                Forgot password?
-              </button>
-            </div>
-
-            <Button
-              type="submit"
-              variant="primary"
-              className="w-full justify-center py-2.5 mt-2"
-              isLoading={isLoading}
-            >
-              Sign in
-            </Button>
-          </form>
-
-          <div className="mt-4 text-center text-sm">
-            <span className="text-slate-500">Don't have an account? </span>
-            <button
-              type="button"
-              onClick={() => navigate("register")}
-              className="text-[#0038BC] font-medium hover:underline"
-            >
-              Request access
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+        <Button type="submit" size="lg" className="w-full" isLoading={isLoading}>Sign in</Button>
+      </form>
+      <p className="mt-6 text-center text-sm text-muted">No account yet? <a href="#/register" className={authLink}>Request access</a></p>
+    </AuthLayout>
   );
 }

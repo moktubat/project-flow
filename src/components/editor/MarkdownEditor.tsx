@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { Bold, Italic, Code, Link, Heading1, List, Sparkles, AlertCircle, Image as ImageIcon, X } from "lucide-react";
-import DOMPurify from "dompurify";
-import { apiFetch } from "@/src/lib/api";
-import { renderMarkdownToHtml } from "@/src/lib/render-markdown.js";
+import { Bold, Italic, Code, Link, Heading1, List, Image as ImageIcon, X } from "lucide-react";
+import { apiFetch } from "@/src/lib/api.js";
+import { cx } from "@/src/lib/cx.js";
+import { notifyError } from "@/src/store/feedback-store.js";
+import { IconButton } from "../ui/Button.js";
+import { useFieldInfo } from "../ui/Field.js";
+import { Prose } from "../ui/Prose.js";
 import { uploadFileToCloudinary } from "@/src/lib/cloudinary-upload.js";
 
 interface MarkdownEditorProps {
@@ -10,7 +13,8 @@ interface MarkdownEditorProps {
   onChange: (val: string) => void;
   placeholder?: string;
   projectId?: string;
-  extraToolbar?: React.ReactNode;
+  /** Read out as the name of the text box when there is no Field around it. */
+  label?: string;
 }
 
 const IMAGE_MD_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g;
@@ -43,7 +47,9 @@ function autosize(el: HTMLTextAreaElement | null) {
   el.style.height = `${Math.max(el.scrollHeight, 32)}px`;
 }
 
-export function MarkdownEditor({ value, onChange, placeholder = "Write something...", projectId, extraToolbar }: MarkdownEditorProps) {
+export function MarkdownEditor({ value, onChange, placeholder = "Write something...", projectId, label }: MarkdownEditorProps) {
+  const field = useFieldInfo();
+  const [mentionPick, setMentionPick] = useState(0);
   const [isPreview, setIsPreview] = useState(false);
   const [showMention, setShowMention] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
@@ -70,7 +76,7 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
     const t = setTimeout(async () => {
       try {
         const res = await apiFetch(`/api/projects/${projectId}/mentionable?q=${encodeURIComponent(mentionQuery)}`);
-        if (res.ok) setSuggestions(await res.json());
+        if (res.ok) { setSuggestions(await res.json()); setMentionPick(0); }
       } catch { }
     }, 150);
     return () => clearTimeout(t);
@@ -121,9 +127,20 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
     }
   };
 
+  // The server's answer can be for fewer letters than are typed by now, so it is checked again. Names that start with them come first.
+  const typed = mentionQuery.toLowerCase();
+  const rank = (o: { name: string; text: string }) => (o.text.toLowerCase().startsWith(`@${typed}`) || o.name.toLowerCase().split(" ").some((w) => w.startsWith(typed)) ? 0 : 1);
+  const options = [
+    ...suggestions.users.map((u) => ({ id: u.id, name: u.name, note: `@${u.username}`, text: `@${u.username}` })),
+    ...suggestions.teams.map((t) => ({ id: t.id, name: t.name, note: "Team", text: `@${t.name}` })),
+  ].filter((o) => `${o.name} ${o.text}`.toLowerCase().includes(typed)).sort((a, b) => rank(a) - rank(b));
+
   const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "@" && projectId) { setShowMention(true); setMentionQuery(""); mentionIndexRef.current = index; }
-    if (showMention && (e.key === "Escape" || e.key === " ")) setShowMention(false);
+    if (!showMention) return;
+    if (e.key === "Escape" || e.key === " ") { if (e.key === "Escape") e.preventDefault(); setShowMention(false); }
+    else if (options.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setMentionPick((mentionPick + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length); }
+    else if (options[mentionPick] && (e.key === "Enter" || e.key === "Tab")) { e.preventDefault(); selectMention(options[mentionPick].text); }
   };
 
   const selectMention = (text: string) => {
@@ -196,7 +213,7 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
         }
       }
     } catch (e: any) {
-      alert(e.message || "Image upload failed.");
+      notifyError(e, "The image could not be uploaded.");
     } finally {
       setUploadingImage(false);
     }
@@ -208,155 +225,58 @@ export function MarkdownEditor({ value, onChange, placeholder = "Write something
     { icon: Heading1, action: () => insert("# "), title: "Heading" },
     { icon: List, action: () => insert("- "), title: "List" },
     { icon: Code, action: () => insert("`", "`"), title: "Code" },
-    { icon: Link, action: () => { const u = prompt("URL:"); if (u) insert("[", `](${u})`); }, title: "Link" },
+    { icon: Link, action: () => insert("[", "](https://)"), title: "Link" },
   ];
 
   const isEmpty = segments.length === 1 && segments[0].type === "text" && !(segments[0] as any).text;
 
   return (
-    <div className="border border-[#D0D0D0] rounded-lg bg-white focus-within:border-[#0038BC] focus-within:ring-2 focus-within:ring-[#0038BC]/10 transition-colors">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-[#E8E8E8] bg-[#F7F8FA]">
-        <div className="flex items-center gap-0.5">
-          {toolbarBtns.map(({ icon: Icon, action, title }) => (
-            <button key={title} type="button" onClick={action} title={title}
-              className="p-1.5 text-slate-500 hover:text-[#111111] hover:bg-[#EEEEEE] rounded transition-colors">
-              <Icon className="w-3.5 h-3.5" />
-            </button>
-          ))}
-          <button
-            type="button"
-            title="Insert image"
-            disabled={uploadingImage}
-            onClick={() => imageInputRef.current?.click()}
-            className="p-1.5 text-slate-500 hover:text-[#111111] hover:bg-[#EEEEEE] rounded transition-colors disabled:opacity-50"
-          >
-            {uploadingImage
-              ? <div className="w-3.5 h-3.5 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin" />
-              : <ImageIcon className="w-3.5 h-3.5" />}
-          </button>
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/gif,image/webp"
-            multiple
-            className="hidden"
-            onChange={(e) => { handleImageFiles(e.target.files); e.target.value = ""; }}
-          />
-          {extraToolbar && (
-            <>
-              <span className="w-px h-4 bg-[#E8E8E8] mx-1" />
-              {extraToolbar}
-            </>
-          )}
+    <div className="relative rounded-control border border-edge bg-surface transition-colors focus-within:border-ink">
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-line p-1">
+        <div className="flex items-center">
+          {toolbarBtns.map(({ icon, action, title }) => <IconButton key={title} icon={icon} label={title} onClick={action} disabled={isPreview} className="size-8" />)}
+          <IconButton icon={ImageIcon} label="Insert image" isLoading={uploadingImage} disabled={isPreview} onClick={() => imageInputRef.current?.click()} className="size-8" />
+          <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => { handleImageFiles(e.target.files); e.target.value = ""; }} />
         </div>
-        <div className="flex bg-[#EEEEEE] p-0.5 rounded-md text-xs">
-          {["Write", "Preview"].map((t) => (
-            <button key={t} type="button"
-              onClick={() => setIsPreview(t === "Preview")}
-              className={`px-2.5 py-1 rounded transition-colors ${(t === "Preview") === isPreview ? "bg-white text-[#111111] shadow-sm" : "text-slate-500"}`}>
-              {t}
-            </button>
-          ))}
-        </div>
+        <button type="button" aria-pressed={isPreview} onClick={() => setIsPreview(!isPreview)} className={cx("h-8 rounded-control px-3 text-xs font-medium transition-colors", isPreview ? "bg-primary-100 text-primary-800" : "text-muted hover:bg-surface-muted hover:text-ink")}>Preview</button>
       </div>
 
-      {/* Body */}
-      <div className="relative">
-        {!isPreview ? (
-          <div className="rounded-b-lg">
-            {segments.map((seg, i) => {
-              if (seg.type === "image") {
-                return (
-                  <div key={`img-${i}-${seg.url}`} className="px-3 py-2">
-                    <div className="relative inline-block group rounded-lg overflow-hidden border border-[#E8E8E8] bg-[#F7F8FA]">
-                      <img src={seg.url} alt={seg.alt} loading="lazy" className="max-w-full max-h-56 object-contain block" />
-                      <button
-                        type="button"
-                        onClick={() => removeImage(i)}
-                        className="absolute top-1.5 right-1.5 p-1 bg-black/60 hover:bg-black/80 text-white rounded-md opacity-0 group-hover:opacity-100 transition-opacity"
-                        title="Remove image"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              }
-              const isOnlySegment = segments.length === 1;
-              return (
-                <textarea
-                  key={`text-${i}`}
-                  ref={(el) => { if (el) { textareaRefs.current.set(i, el); autosize(el); } else { textareaRefs.current.delete(i); } }}
-                  value={seg.text}
-                  onChange={(e) => handleTextChange(i, e)}
-                  onKeyDown={(e) => handleKeyDown(i, e)}
-                  onFocus={() => { activeIndexRef.current = i; }}
-                  placeholder={i === 0 && isEmpty ? placeholder : ""}
-                  rows={1}
-                  className={`w-full px-3 text-sm text-[#111111] placeholder:text-[#A0A0A0] resize-none overflow-hidden block
-                              border-0 focus:border-0 outline-none focus:outline-none
-                              ring-0 focus:ring-0 shadow-none focus:shadow-none
-                              appearance-none bg-transparent ${isOnlySegment ? "py-2.5" : "py-1"
-                    }`}
-                  style={{ minHeight: isOnlySegment ? "80px" : "20px" }}
-                />
-              );
-            })}
+      {isPreview ? (
+        <div className="min-h-20 px-3 py-2.5">{value.trim() ? <Prose text={value} mentions /> : <p className="text-muted">Nothing to preview.</p>}</div>
+      ) : (
+        segments.map((seg, i) => seg.type === "image" ? (
+          <div key={`img-${i}-${seg.url}`} className="px-3 py-2">
+            <div className="relative inline-block overflow-hidden rounded-tile bg-surface-muted">
+              <img src={seg.url} alt={seg.alt} loading="lazy" className="block max-h-56 max-w-full object-contain" />
+              <button type="button" aria-label="Remove image" title="Remove image" onClick={() => removeImage(i)} className="absolute top-2 right-2 inline-flex size-8 items-center justify-center rounded-control bg-surface text-ink hover:bg-surface-muted"><X className="size-4" aria-hidden="true" /></button>
+            </div>
           </div>
         ) : (
-          <div
-            className="min-h-25 px-3 py-2.5 text-sm text-slate-600 prose prose-sm max-w-none"
-            dangerouslySetInnerHTML={{
-              __html: value.trim()
-                ? DOMPurify.sanitize(renderMarkdownToHtml(value))
-                : "<span class='text-[#A0A0A0] italic'>Nothing to preview.</span>",
-            }}
+          <textarea
+            key={`text-${i}`}
+            {...(i === 0 && field ? field : { "aria-label": label ?? placeholder })}
+            ref={(el) => { if (el) { textareaRefs.current.set(i, el); autosize(el); } else { textareaRefs.current.delete(i); } }}
+            value={seg.text}
+            onChange={(e) => handleTextChange(i, e)}
+            onKeyDown={(e) => handleKeyDown(i, e)}
+            onFocus={() => { activeIndexRef.current = i; }}
+            placeholder={i === 0 && isEmpty ? placeholder : ""}
+            rows={1}
+            className={cx("block w-full resize-none overflow-hidden bg-transparent px-3 text-sm outline-none", segments.length === 1 ? "min-h-20 py-2.5" : "min-h-5 py-1")}
           />
-        )}
+        ))
+      )}
 
-        {/* Mention dropdown */}
-        {showMention && projectId && (
-          <div className="absolute bottom-full mb-1 left-2 bg-white border border-[#E8E8E8] rounded-lg shadow-lg z-[100] w-56 p-2">
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-2 pb-1.5 border-b border-[#E8E8E8]">
-              <Sparkles className="w-3 h-3 text-[#0038BC]" />
-              Mentions
-            </div>
-            {suggestions.users.length === 0 && suggestions.teams.length === 0 ? (
-              <div className="flex items-center gap-1.5 text-xs text-[#A0A0A0] py-1">
-                <AlertCircle className="w-3.5 h-3.5" /> No matches
-              </div>
-            ) : (
-              <div className="max-h-40 overflow-y-auto space-y-0.5">
-                {suggestions.users.length > 0 && (
-                  <>
-                    <p className="text-xs text-[#A0A0A0] px-1 mb-1">Users</p>
-                    {suggestions.users.map((u) => (
-                      <button key={u.id} type="button" onClick={() => selectMention(`@${u.username}`)}
-                        className="w-full text-left px-2 py-1.5 rounded hover:bg-[#F4F4F4] text-sm flex items-center justify-between">
-                        <span className="font-medium text-[#111111]">{u.name}</span>
-                        <span className="text-xs text-[#A0A0A0]">@{u.username}</span>
-                      </button>
-                    ))}
-                  </>
-                )}
-                {suggestions.teams.length > 0 && (
-                  <>
-                    <p className="text-xs text-[#A0A0A0] px-1 mt-1 mb-1">Teams</p>
-                    {suggestions.teams.map((t) => (
-                      <button key={t.id} type="button" onClick={() => selectMention(`@${t.name}`)}
-                        className="w-full text-left px-2 py-1.5 rounded hover:bg-[#F4F4F4] text-sm flex items-center justify-between">
-                        <span className="font-medium text-[#111111]">{t.name}</span>
-                        <span className="text-xs text-[#0038BC]">Team</span>
-                      </button>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      {showMention && projectId && mentionQuery && !isPreview && (
+        <div className="absolute bottom-full left-2 z-10 mb-1 max-h-56 w-64 overflow-y-auto rounded-tile bg-surface p-2 shadow-float">
+          <p role="status" className="px-2 pb-1 text-xs font-medium text-muted">{options.length ? "Mention someone" : "No matches"}</p>
+          {options.map((o, i) => (
+            <button key={o.id} type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => selectMention(o.text)} className={cx("flex w-full items-center justify-between gap-2 rounded-control px-2 py-2 text-left text-sm hover:bg-surface-muted", i === mentionPick && "bg-surface-muted")}>
+              <span className="truncate font-medium">{o.name}</span><span className="shrink-0 text-xs text-muted">{o.note}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

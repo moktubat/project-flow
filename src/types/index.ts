@@ -15,6 +15,14 @@ export enum Role {
   JUNIOR = "JUNIOR"
 }
 
+const ROLE_RANK: Record<Role, number> = {
+  [Role.SUPER_ADMIN]: 4, [Role.ADMIN]: 3, [Role.PROJECT_MANAGER]: 2, [Role.TEAM_LEAD]: 1,
+  [Role.DEVELOPER]: 0, [Role.DESIGNER]: 0, [Role.SENIOR]: 0, [Role.JUNIOR]: 0,
+};
+/** People can only give out roles below their own. A super admin can give any role. The server enforces this. */
+export const canGrantRole = (own: Role, role: Role) => own === Role.SUPER_ADMIN || ROLE_RANK[role] < ROLE_RANK[own];
+export const canManageUser = (own: Role, target: Role) => own === Role.SUPER_ADMIN || (ROLE_RANK[target] ?? 4) < ROLE_RANK[own];
+
 export enum UserStatus {
   PENDING = "PENDING",
   APPROVED = "APPROVED",
@@ -31,8 +39,6 @@ export interface User {
   status: UserStatus;
   teamId?: string;
   createdAt: string;
-  resetToken?: string;
-  resetTokenExpiry?: string;
 }
 
 export interface Team {
@@ -51,13 +57,17 @@ export interface ProjectFile {
   uploadedAt: string;
 }
 
-export type DerivedProjectStatus = "Ongoing" | "Done";
+export const PROJECT_STAGES = ["Planning", "Active", "On hold", "Completed"] as const;
+export type ProjectStage = (typeof PROJECT_STAGES)[number];
 
 export interface Project {
   id: string;
   name: string;
   richTextDescription?: string;
   priority: "Low" | "Medium" | "High" | "Critical";
+  /** Missing on projects saved before stages existed. */
+  stage?: ProjectStage;
+  completedAt?: string;
   startDate?: string;
   endDate?: string;
   coverImageUrl?: string;
@@ -102,6 +112,8 @@ export interface TaskDependency {
   note?: string;
 }
 
+export interface StatusChange { status: Task["status"]; at: string; userId?: string }
+
 export interface Task {
   id: string;
   projectId: string;
@@ -119,6 +131,10 @@ export interface Task {
   subTasks?: SubTask[];
   dependencies?: TaskDependency[];
   legacyDependencies?: string[];
+  /** Set by the server. Missing on tasks saved before these were recorded. */
+  createdAt?: string;
+  completedAt?: string;
+  statusHistory?: StatusChange[];
   deleted?: boolean;
   deletedAt?: string;
 }

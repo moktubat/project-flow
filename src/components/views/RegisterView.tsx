@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { useUIStore } from "../../store/ui-store.js";
 import { Input } from "../ui/Input.js";
 import { Button } from "../ui/Button.js";
-import { Briefcase, CheckCircle2, ArrowLeft, Info } from "lucide-react";
+import { AuthLayout } from "../layout/AuthLayout.js";
+import { roleLabel } from "../../lib/format.js";
 import { Alert } from "../ui/Alert.js";
 
 export function RegisterView() {
@@ -23,10 +24,7 @@ export function RegisterView() {
   };
 
   const inviteToken = getParamFromHash("inviteToken") || "";
-  const isInvitationLegacy = window.location.hash.includes("invite=true");
-  const inviteRole = getParamFromHash("role") || "";
-  const inviteTeamId = getParamFromHash("teamId") || "";
-
+  
   const [inviteData, setInviteData] = useState<any>(null);
   const [isInviteValidating, setIsInviteValidating] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -48,7 +46,7 @@ export function RegisterView() {
       .finally(() => setIsInviteValidating(false));
   }, [inviteToken]);
 
-  const isInvitation = !!inviteToken || isInvitationLegacy || !!inviteData;
+  const isInvitation = !!inviteToken || !!inviteData;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,9 +66,6 @@ export function RegisterView() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name, username, email, password,
-          isInvitation,
-          role: inviteData ? inviteData.role : (inviteRole || undefined),
-          teamId: inviteData ? inviteData.teamId : (inviteTeamId || undefined),
           inviteToken: inviteToken || undefined,
         }),
       });
@@ -84,107 +79,27 @@ export function RegisterView() {
     }
   };
 
+  if (success) {
+    return (
+      <AuthLayout title={isInvitation ? "Account activated!" : "Request submitted!"} note={success}>
+        <Button size="lg" className="w-full" onClick={() => navigate("login")}>Go to sign in</Button>
+      </AuthLayout>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-4">
-      <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
-        <div className="absolute -top-40 -right-40 w-96 h-96 bg-[#0038BC]/5 rounded-full blur-3xl" />
-        <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-[#EF8F00]/5 rounded-full blur-3xl" />
-      </div>
-
-      <div className="w-full max-w-sm relative">
-        {/* Back link */}
-        <button
-          onClick={() => navigate("login")}
-          className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-[#111111] mb-6 transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to sign in
-        </button>
-
-        {/* Logo */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-12 h-12 bg-[#0038BC] rounded-xl mb-3">
-            <Briefcase className="w-6 h-6 text-white" />
-          </div>
-          <h1 className="text-2xl font-bold text-[#111111]">
-            {isInvitation ? "Accept invitation" : "Request access"}
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            {isInvitation ? "Your account will be activated automatically" : "An admin will review your request"}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#E8E8E8] shadow-sm p-6">
-          {success ? (
-            <div className="text-center space-y-4 py-4">
-              <div className="w-12 h-12 bg-green-50 border border-green-200 rounded-full flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-6 h-6 text-green-600" />
-              </div>
-              <div>
-                <p className="font-semibold text-[#111111]">
-                  {isInvitation ? "Account activated!" : "Request submitted!"}
-                </p>
-                <p className="text-sm text-slate-500 mt-1">{success}</p>
-              </div>
-              <Button variant="primary" className="w-full justify-center" onClick={() => navigate("login")}>
-                Go to sign in
-              </Button>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <Alert type="error" message={error} />
-
-              {isInviteValidating && (
-                <div className="flex items-center gap-2 p-3 bg-[#F4F4F4] rounded-lg text-sm text-slate-500">
-                  <div className="w-3.5 h-3.5 border-2 border-[#0038BC] border-t-transparent rounded-full animate-spin shrink-0" />
-                  Verifying invitation…
-                </div>
-              )}
-
-              <Alert type="error" message={inviteError} />
-
-              {isInvitation && !inviteError && !isInviteValidating && (
-                <div className="flex items-start gap-2.5 p-3 bg-primary-light border border-[#0038BC]/20 rounded-lg text-sm text-[#0038BC]">
-                  <Info className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    Joining with invitation.
-                    {inviteData && (
-                      <span className="ml-1">
-                        Role: <strong>{inviteData.role}</strong>
-                        {inviteData.teamName && <>, Team: <strong>{inviteData.teamName}</strong></>}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <Input id="reg-name" label="Full name" placeholder="Jane Smith" value={name} onChange={(e) => setName(e.target.value)} required />
-              <Input
-                id="reg-username"
-                label="Username"
-                placeholder="janesmith"
-                value={username}
-                onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ""))}
-                hint="Letters, numbers, . _ - only — no spaces"
-                required
-              />
-              <Input id="reg-email" label="Work email" type="email" placeholder="jane@company.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
-              <Input id="reg-pass" label="Password" type="password" placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} required />
-
-              <Button type="submit" variant="primary" className="w-full justify-center py-2.5" isLoading={isLoading}>
-                {isInvitation ? "Activate account" : "Submit request"}
-              </Button>
-
-              <p className="text-center text-sm text-slate-500">
-                Already have an account?{" "}
-                <button type="button" onClick={() => navigate("login")} className="text-[#0038BC] font-medium hover:underline">
-                  Sign in
-                </button>
-              </p>
-            </form>
-          )}
-        </div>
-      </div>
-    </div>
+    <AuthLayout title={isInvitation ? "Accept your invitation" : "Request access"} note={isInvitation ? "Your account is ready to use as soon as you create it." : "An administrator will review your request."} back>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Alert message={error} />
+        <Alert message={inviteError} />
+        {isInviteValidating && <p role="status" className="text-sm text-muted">Checking your invitation…</p>}
+        {inviteData && !inviteError && <Alert type="success" message={<>You are joining as <strong>{roleLabel(inviteData.role)}</strong>{inviteData.teamName && <> in <strong>{inviteData.teamName}</strong></>}.</>} />}
+        <Input id="reg-name" label="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required />
+        <Input id="reg-username" label="Username" value={username} onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ""))} hint="3 to 20 characters: letters, numbers, dots, hyphens and underscores." autoComplete="username" autoCapitalize="none" required />
+        <Input id="reg-email" label="Work email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+        <Input id="reg-pass" label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} hint="At least 8 characters." autoComplete="new-password" minLength={8} required />
+        <Button type="submit" size="lg" className="w-full" isLoading={isLoading}>{isInvitation ? "Create account" : "Send request"}</Button>
+      </form>
+    </AuthLayout>
   );
 }

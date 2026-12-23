@@ -1,33 +1,14 @@
 import React from "react";
+import { ChevronDown } from "lucide-react";
+import { cx } from "../../lib/cx.js";
+import { useFieldInfo } from "./Field.js";
 
-const SEL =
-    "w-full appearance-none px-3 pr-10 py-2 bg-white border border-[#D0D0D0] rounded-lg text-sm focus:outline-none focus:border-[#0038BC] focus:ring-2 focus:ring-[#0038BC]/10";
-
-export function Select({
-    className = "",
-    children,
-    ...props
-}: React.SelectHTMLAttributes<HTMLSelectElement>) {
-    return (
-        <div className="relative">
-            <select className={`${SEL} ${className}`} {...props}>
-                {children}
-            </select>
-
-            <svg
-                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-            >
-                <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="m6 9 6 6 6-6"
-                />
-            </svg>
-        </div>
-    );
+/** Put it inside a Field for its label, or give it an aria-label. "compact" is for tables and filters. */
+export function Select({ className, compact, children, ...props }: React.ComponentProps<"select"> & { compact?: boolean }) {
+  return (
+    <div className={cx("relative", className)}>
+      <select {...useFieldInfo()} className={cx("field appearance-none truncate", compact ? "field-compact !pr-8" : "pr-9")} {...props}>{children}</select>
+      <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+    </div>
+  );
 }
